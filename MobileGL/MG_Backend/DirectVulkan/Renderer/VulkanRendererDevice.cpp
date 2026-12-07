@@ -7,6 +7,10 @@
 // End of Source File Header
 
 #include "VulkanRendererInternal.h"
+#if defined(VK_USE_PLATFORM_OHOS)
+#include <native_image/native_image.h>
+#include <native_window/external_window.h>
+#endif
 
 namespace MobileGL::MG_Backend::DirectVulkan {
 #if defined(__APPLE__)
@@ -198,6 +202,9 @@ namespace MobileGL::MG_Backend::DirectVulkan {
                 exts.push_back(VK_KHR_ANDROID_SURFACE_EXTENSION_NAME);
                 m_androidSurfaceEnabled = true;
             }
+#elif defined VK_USE_PLATFORM_OHOS
+            // Both pbuffer-first and window-first instances need OHOS WSI for every later target.
+            exts.push_back(VK_OHOS_SURFACE_EXTENSION_NAME);
 #elif defined VK_USE_PLATFORM_XLIB_KHR
             // An offscreen surface has ZERO window-system dependence, by design and on
             // every machine - including ones that do have a display. There used to be a
@@ -225,6 +232,8 @@ namespace MobileGL::MG_Backend::DirectVulkan {
 #ifdef VK_USE_PLATFORM_ANDROID_KHR
             exts.push_back(VK_KHR_ANDROID_SURFACE_EXTENSION_NAME);
             m_androidSurfaceEnabled = true;
+#elif defined VK_USE_PLATFORM_OHOS
+            exts.push_back(VK_OHOS_SURFACE_EXTENSION_NAME);
 #elif defined VK_USE_PLATFORM_WIN32_KHR
             exts.push_back(VK_KHR_WIN32_SURFACE_EXTENSION_NAME);
 #elif defined VK_USE_PLATFORM_METAL_EXT
@@ -2078,7 +2087,21 @@ namespace MobileGL::MG_Backend::DirectVulkan {
 
     Bool VulkanRenderer::CreateSurface() {
         if (!m_window) {
-#if defined VK_USE_PLATFORM_METAL_EXT
+#if defined VK_USE_PLATFORM_OHOS
+            auto* image = static_cast<OH_NativeImage*>(m_fallbackImageReader);
+            if (!image) {
+                image = OH_ConsumerSurface_Create();
+                if (!image) return false;
+                m_fallbackImageReader = image;
+            }
+            if (OH_ConsumerSurface_SetDefaultSize(image, std::max<Uint32>(m_config.SurfaceWidth, 1),
+                                                  std::max<Uint32>(m_config.SurfaceHeight, 1)) != 0) {
+                return false;
+            }
+            m_window = reinterpret_cast<NativeWindowType>(OH_NativeImage_AcquireNativeWindow(image));
+            if (!m_window) return false;
+            MGLOG_I("OHOS pbuffer consumer ready: %ux%u", m_config.SurfaceWidth, m_config.SurfaceHeight);
+#elif defined VK_USE_PLATFORM_METAL_EXT
             m_window = reinterpret_cast<NativeWindowType>(
                 CreateInternalMetalLayer(m_config.SurfaceWidth, m_config.SurfaceHeight, &m_platformDisplay));
             m_platformLibrary = reinterpret_cast<void*>(m_window);
@@ -2199,6 +2222,15 @@ namespace MobileGL::MG_Backend::DirectVulkan {
         const VkResult androidSurfaceResult = vkCreateAndroidSurfaceKHR(m_instance, &sci, nullptr, &m_surface);
         if (androidSurfaceResult != VK_SUCCESS) {
             MGLOG_E("DirectVulkan: vkCreateAndroidSurfaceKHR failed (%d)", static_cast<int>(androidSurfaceResult));
+            m_surface = VK_NULL_HANDLE;
+            return false;
+        }
+#elif defined VK_USE_PLATFORM_OHOS
+        VkSurfaceCreateInfoOHOS info{VK_STRUCTURE_TYPE_SURFACE_CREATE_INFO_OHOS};
+        info.window = reinterpret_cast<OHNativeWindow*>(m_window);
+        const VkResult result = vkCreateSurfaceOHOS(m_instance, &info, nullptr, &m_surface);
+        if (result != VK_SUCCESS) {
+            MGLOG_E("DirectVulkan: vkCreateSurfaceOHOS failed (%d)", static_cast<int>(result));
             m_surface = VK_NULL_HANDLE;
             return false;
         }

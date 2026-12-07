@@ -382,6 +382,10 @@ namespace MobileGL::MG_Backend::DirectVulkan {
 
         VulkanRendererConfig config;
         config.SwapInterval = GetRequestedSwapInterval();
+#if defined(VK_USE_PLATFORM_OHOS)
+        config.SurfaceWidth = window.Width;
+        config.SurfaceHeight = window.Height;
+#endif
         if (UsesSurfaceTargets() && pVulkanRenderer) {
             return pVulkanRenderer->ActivateSurfaceTarget(SurfaceTargetKey(activating), nativeWindow, config);
         }
@@ -478,8 +482,9 @@ namespace MobileGL::MG_Backend::DirectVulkan {
             return false;
         }
         if (!handle.Handle || (handle.Backend != WindowBackend::Android && handle.Backend != WindowBackend::X11 &&
-                               handle.Backend != WindowBackend::MetalLayer && handle.Backend != WindowBackend::Win32)) {
-            MGLOG_E("DirectVulkan backend only supports Android, X11, CAMetalLayer, and Win32 native windows");
+                               handle.Backend != WindowBackend::MetalLayer && handle.Backend != WindowBackend::Win32 &&
+                               handle.Backend != WindowBackend::OHOS)) {
+            MGLOG_E("DirectVulkan backend only supports Android, X11, CAMetalLayer, Win32 and OHOS native windows");
             return false;
         }
 
@@ -562,6 +567,7 @@ namespace MobileGL::MG_Backend::DirectVulkan {
         const auto lock = EGLRegistry().Lock();
         if (!pVulkanRenderer) {
             MGLOG_E("DirectVulkan renderer is not initialized");
+            PublishPresentationResult({PresentationStatus::DeviceLost, false, VK_ERROR_DEVICE_LOST});
             return false;
         }
         return BackendObject::SwapEGLBuffers(dpy, draw);
@@ -732,7 +738,12 @@ namespace MobileGL::MG_Backend::DirectVulkan {
     }
 
     Bool BackendObject_DirectVulkan::UsesSurfaceTargets() const {
+#if defined(VK_USE_PLATFORM_OHOS)
+        // Local EGL window/pbuffer switches must retain the logical device, GL objects and submission history.
+        return true;
+#else
         return MG_Config::Transport != MG_Config::TransportMode::Monolith;
+#endif
     }
 
     void BackendObject_DirectVulkan::OnEGLSurfaceForgotten(EGLSurface surface) {
@@ -1008,7 +1019,7 @@ namespace MobileGL::MG_Backend::DirectVulkan {
         static GlobalBackendFunctionsTable funcsTable;
         static Bool funcsTableInitialized = false;
         if (!funcsTableInitialized) {
-            funcsTable.Present = Present;
+            funcsTable.Present = [] { PublishPresentationResult(Present()); };
             funcsTable.SetSwapInterval = SetSwapInterval;
             funcsTable.GL.DrawArrays = DrawArrays;
             funcsTable.GL.DrawElements = DrawElements;

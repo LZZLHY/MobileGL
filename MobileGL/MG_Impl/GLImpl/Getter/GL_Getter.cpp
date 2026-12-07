@@ -1776,6 +1776,15 @@ namespace MobileGL::MG_Impl::GLImpl {
         case GL_ACTIVE_TEXTURE:
             *params = MG_State::pGLContext->GetActiveTextureUnit() + GL_TEXTURE0;
             return;
+        case GL_COPY_READ_BUFFER_BINDING:
+        case GL_COPY_WRITE_BUFFER_BINDING: {
+            // Return the external name in this context, including zero after deletion. All widths use this scalar
+            // query.
+            const auto target = pname == GL_COPY_READ_BUFFER_BINDING ? BufferTarget::CopyRead : BufferTarget::CopyWrite;
+            const auto& object = MG_State::pGLContext->GetBufferBindingSlot(target).GetBoundObject();
+            *params = object ? static_cast<GLint>(object->GetExternalIndex()) : 0;
+            return;
+        }
         case GL_ARRAY_BUFFER_BINDING: {
             auto& obj = MG_State::pGLContext->GetBufferBindingSlot(BufferTarget::Vertex).GetBoundObject();
             if (obj)

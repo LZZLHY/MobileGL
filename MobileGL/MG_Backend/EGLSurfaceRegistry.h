@@ -16,6 +16,7 @@ namespace MobileGL::MG_Backend {
         MetalLayer,
         Win32, // Handle is an HWND
         // TODO: Wayland, etc.
+        OHOS, // OHNativeWindow*
         WindowBackendCount,
         Unknown = -1
     };

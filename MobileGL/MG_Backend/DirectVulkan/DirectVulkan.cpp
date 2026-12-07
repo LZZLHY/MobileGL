@@ -1122,14 +1122,14 @@ namespace MobileGL::MG_Backend::DirectVulkan {
         return 0;
     }
 
-    void Present() {
+    PresentationResult Present() {
         // A served session's renderer is gone once its client released its resources; a present
         // that still reaches it has nothing to show and is dropped rather than dereferenced.
         if (!pVulkanRenderer) {
             MGLOG_E_ONCE("DirectVulkan: a present reached a session whose renderer is already released; dropped");
-            return;
+            return {PresentationStatus::DeviceLost, false, VK_ERROR_DEVICE_LOST};
         }
-        pVulkanRenderer->Present();
+        auto presented = pVulkanRenderer->Present();
         // THE frame boundary for the MGPipe counters, at the backend entry point rather
         // than inside VulkanRenderer::Present: that function has an early return for the
         // no-usable-swapchain case, and a suspended frame is still a frame the counters
@@ -1137,6 +1137,7 @@ namespace MobileGL::MG_Backend::DirectVulkan {
         if (MG_Util::PipeStats::Enabled()) {
             MG_Util::PipeStats::OnPresent();
         }
+        return presented;
     }
 
     namespace {

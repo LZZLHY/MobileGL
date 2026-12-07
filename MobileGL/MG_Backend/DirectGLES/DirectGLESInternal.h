@@ -70,7 +70,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <thread>
-#if defined(__linux__) && !defined(__ANDROID__) && __has_include(<X11/Xlib.h>)
+#if defined(__linux__) && !defined(__ANDROID__) && !defined(__OHOS__) && __has_include(<X11/Xlib.h>)
 #pragma push_macro("Bool")
 #pragma push_macro("None")
 #include <X11/Xlib.h>

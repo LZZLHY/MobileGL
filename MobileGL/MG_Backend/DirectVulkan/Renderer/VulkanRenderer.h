@@ -7,6 +7,7 @@
 // End of Source File Header
 
 #pragma once
+#include <MG_Backend/PresentationResult.h>
 #include "Config.h"
 #include "FrameContext.h"
 #include "MagmaPipeArms.h"
@@ -339,7 +340,7 @@ namespace MobileGL::MG_Backend::DirectVulkan {
         void DrawElements(const DrawIndexedCmd& payload);
         void MultiDrawArrays(const MultiDrawCmd& payload);
         void MultiDrawElements(const MultiDrawIndexedCmd& payloads);
-        void Present();
+        PresentationResult Present();
 
         const PhysicalDevice& GetPhysicalDevice() const;
         VkInstance GetInstance() const;

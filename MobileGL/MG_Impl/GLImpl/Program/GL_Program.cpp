@@ -1431,8 +1431,9 @@ namespace MobileGL::MG_Impl::GLImpl {
 
         // Relinking the program an active transform feedback captures from would
         // invalidate its varyings mid-capture (GL 3.3 core 2.11.3).
-        if (MG_State::pGLContext->IsTransformFeedbackActive() &&
-            MG_State::pGLContext->GetTransformFeedbackProgram().get() == programObject.get()) {
+        if (MG_State::pGLContext->IsTransformFeedbackActive() && MG_State::pGLContext->GetTransformFeedbackProgram() &&
+            MG_State::pGLContext->GetTransformFeedbackProgram()->GetExecutionOwnerLifetimeId() ==
+                programObject->GetExecutionOwnerLifetimeId()) {
             MG_State::pGLContext->RecordError(
                 ErrorCode::InvalidOperation,
                 MakeUnique<GenericErrorInfo>("MG_Impl/GLImpl", __func__,

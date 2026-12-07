@@ -563,9 +563,10 @@ namespace MobileGL::MG_Backend::DirectGLES {
     }
 #endif
 
-    void Present() {
+    PresentationResult Present() {
 #if MOBILEGL_BUILD_DISAGGREGATED
-        if (LatchIfDeviceLost("present", /*debugKnob=*/false)) return;
+        if (LatchIfDeviceLost("present", /*debugKnob=*/false))
+            return {PresentationStatus::DeviceLost, false, EGL_CONTEXT_LOST};
 #endif
         // Insert one fence per frame BEFORE the swap (eglSwapBuffers' implicit flush
         // makes it reachable), then non-blocking-poll prior frames' fences AFTER to
@@ -638,6 +639,7 @@ namespace MobileGL::MG_Backend::DirectGLES {
         } else if (g_EGLFuncs.eglSwapBuffers != nullptr) {
             mglSwapped = g_EGLFuncs.eglSwapBuffers(g_Display, drawSurface);
         }
+        const EGLint presentError = mglSwapped || !g_EGLFuncs.eglGetError ? EGL_SUCCESS : g_EGLFuncs.eglGetError();
         if (mglSwapped == EGL_TRUE) TextureImpl::EndDrawTextureBatch();
         NoteDrawSurfaceMoved(); // a window surface takes a new size at its swap
         if (drawSurface != EGL_NO_SURFACE) {
@@ -683,5 +685,14 @@ namespace MobileGL::MG_Backend::DirectGLES {
         if (MG_Util::PipeStats::Enabled()) {
             MG_Util::PipeStats::OnPresent();
         }
+        if (!mglSwapped)
+            return {presentError == EGL_CONTEXT_LOST ? PresentationStatus::DeviceLost : PresentationStatus::SurfaceLost,
+                    false, presentError};
+        EGLint width = 0, height = 0;
+        const bool known =
+            g_EGLFuncs.eglQuerySurface && g_EGLFuncs.eglQuerySurface(g_Display, drawSurface, EGL_WIDTH, &width) &&
+            g_EGLFuncs.eglQuerySurface(g_Display, drawSurface, EGL_HEIGHT, &height) && width > 0 && height > 0;
+        return {PresentationStatus::Presented, true, 0, known ? static_cast<Uint32>(width) : 0u,
+                known ? static_cast<Uint32>(height) : 0u};
     }
 } // namespace MobileGL::MG_Backend::DirectGLES

@@ -42,7 +42,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 #endif
-#if defined(__linux__) && !defined(__ANDROID__)
+#if defined(__linux__) && !defined(__ANDROID__) && !defined(__OHOS__)
 #include <dlfcn.h>
 #endif
 #include <algorithm>
@@ -57,7 +57,14 @@
 #include <time.h>
 #endif
 
+#include <MG_Backend/PresentationResult.h>
+
 namespace MobileGL::MG_Impl::EGLImpl {
+    static thread_local std::uint64_t presentedSequence = 0;
+    std::uint64_t PresentedSequence() {
+        return presentedSequence;
+    }
+
     namespace {
         // MOBILEGL_FPS_LOG=1 (on Android also the property debug.mobilegl.fps_log=1): one INFO line
         // about every two seconds with the frames this process presented, their mean frame time and
@@ -374,6 +381,11 @@ namespace MobileGL::MG_Impl::EGLImpl {
             return MG_Backend::WindowBackend::MetalLayer;
 #elif defined(_WIN32)
             return MG_Backend::WindowBackend::Win32;
+#elif defined(__OHOS__)
+            // Before __linux__: the OHOS toolchain predefines both, and falling
+            // into the X11 label would pass the backends' validity checks by
+            // accident - until something switches on X11 semantics.
+            return MG_Backend::WindowBackend::OHOS;
 #elif defined(__linux__)
             return MG_Backend::WindowBackend::X11;
 #else
@@ -893,11 +905,38 @@ namespace MobileGL::MG_Impl::EGLImpl {
             }
         }
 #endif
-        const Bool swapped = damage.IsFull() ? backendObject->SwapEGLBuffers(dpy, draw)
-                                             : backendObject->SwapEGLBuffersWithDamage(dpy, draw, damage);
+        MG_Backend::hasPresentation = false;
+        Bool swapped = false;
+        try {
+            swapped = damage.IsFull() ? backendObject->SwapEGLBuffers(dpy, draw)
+                                      : backendObject->SwapEGLBuffersWithDamage(dpy, draw, damage);
+        }
+        catch (const std::exception& error) {
+            MGLOG_E_ONCE("eglSwapBuffers backend exception: %s", error.what());
+            state->UpdateWindowDrawableExtent(dpy, draw, 0, 0);
+            state->SetError(EGL_CONTEXT_LOST);
+            return EGL_FALSE;
+        }
+        if (MG_Backend::hasPresentation) {
+            const auto result = MG_Backend::currentPresentation;
+            const bool publish = result.presented && result.status == MG_Backend::PresentationStatus::Presented;
+            state->UpdateWindowDrawableExtent(dpy, draw, publish ? result.drawableWidth : 0,
+                                              publish ? result.drawableHeight : 0);
+            if (result.presented) {
+                if (presentedSequence == UINT64_MAX) {
+                    state->SetError(EGL_CONTEXT_LOST);
+                    return EGL_FALSE;
+                }
+                ++presentedSequence;
+            }
+            if (!result) {
+                state->SetError(result.status == MG_Backend::PresentationStatus::SurfaceLost ? EGL_BAD_SURFACE
+                                                                                             : EGL_CONTEXT_LOST);
+                return EGL_FALSE;
+            }
+        }
         if (!swapped) {
-            MGLOG_E_ONCE("eglSwapBuffers failed on thread=%s dpy=%p draw=%p", CurrentThreadIdString().c_str(), dpy,
-                         draw);
+            state->UpdateWindowDrawableExtent(dpy, draw, 0, 0);
             state->SetError(EGL_BAD_SURFACE);
             return EGL_FALSE;
         }
@@ -1153,6 +1192,7 @@ namespace MobileGL::MG_Impl::EGLImpl {
                 }
             }
             (void)state->MakeCurrent(dpy, draw, read, ctx);
+            state->UpdateWindowDrawableExtent(oldDisplay, oldDraw, 0, 0);
             ThreadBinding().Bound = false;
             MGLOG_D("eglMakeCurrent release succeeded thread=%s", threadId.c_str());
 #if MOBILEGL_BUILD_DISAGGREGATED
@@ -1193,6 +1233,10 @@ namespace MobileGL::MG_Impl::EGLImpl {
         }
         (void)state->MakeCurrent(dpy, draw, read, ctx);
         // Construct the guard after GL-state TLS so it releases the EGL binding first at exit.
+        if (oldDisplay != dpy || oldDraw != draw) {
+            state->UpdateWindowDrawableExtent(oldDisplay, oldDraw, 0, 0);
+            state->UpdateWindowDrawableExtent(dpy, draw, 0, 0);
+        }
         ThreadBinding().Bound = true;
         MGLOG_D("eglMakeCurrent attach succeeded thread=%s dpy=%p draw=%p read=%p ctx=%p", threadId.c_str(), dpy, draw,
                 read, ctx);
@@ -1249,6 +1293,7 @@ namespace MobileGL::MG_Impl::EGLImpl {
         if (!state) {
             return EGL_FALSE;
         }
+        state->UpdateWindowDrawableExtent(dpy, surface, 0, 0);
         if (!state->DestroySurface(dpy, surface)) {
             return EGL_FALSE;
         }
@@ -1999,7 +2044,7 @@ namespace MobileGL::MG_Impl::EGLImpl {
             platform = Wayland::kPlatformWayland;
         }
 #endif
-#if defined(__linux__) && !defined(__ANDROID__)
+#if defined(__linux__) && !defined(__ANDROID__) && !defined(__OHOS__)
         // A GBM device some other backend created (the system's own driver's) is not one this
         // implementation can draw for: its buffers come from that driver, never from the server.
         // Declined before anything is brought up, so a loader with more than one EGL vendor hands

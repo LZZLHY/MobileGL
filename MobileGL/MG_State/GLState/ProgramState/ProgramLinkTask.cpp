@@ -1121,6 +1121,57 @@ namespace MobileGL::MG_State::GLState {
             return;
         }
 
+        // Check executable precision before publishing the linked program.
+        if (!env.ConsumesFloat64Natively()) {
+            Vector<GLenum> stages;
+            for (const auto& input : in.shaders)
+                stages.push_back(MG_Util::ConvertShaderStageToGLEnum(input.stage));
+            // Only the default block marker proves ownership of a software-managed layout.
+            Vector<String> managedUniformBlocks;
+            for (Int block = 0; block < artifacts.program->getNumUniformBlocks(); ++block) {
+                const auto& reflection = artifacts.program->getUniformBlock(block);
+                if (reflection.getType() && reflection.getType()->getQualifier().defaultBlock)
+                    managedUniformBlocks.push_back(StripArrayElementSuffix(reflection.name));
+            }
+            auto binary = ShaderCompiler::GetSpirvBinaryFromProgram(
+                ProgramBinaryAttrib{.shaderTypes = stages, .program = *artifacts.program});
+            if (!binary) {
+                artifacts.linkStatus = false;
+                artifacts.infoLog = "Float64 precision qualification could not generate linked SPIR-V.";
+                DeferLog(artifacts.infoLog);
+                return;
+            }
+            spirvHandoff.precisionQualifiedInput = Move(binary.value());
+            for (SizeT i = 0; i < spirvHandoff.precisionQualifiedInput.size(); ++i) {
+                const auto& raw = spirvHandoff.precisionQualifiedInput[i];
+                if (!ShaderCompiler::ModuleDeclaresFloat64(raw)) continue;
+                Vector<Uint32> optimized;
+                // Preserve the original widths while checking capabilities.
+                const Bool valid =
+                    ShaderCompiler::SanitizeAndOptimizeBinary(raw, optimized, true, in.enableSpirvValidation, true);
+                // Check live values and typed copies before attempting storage layout lowering.
+                Bool requiresFloat64 =
+                    !valid || ShaderCompiler::ModuleRequiresFloat64(optimized, managedUniformBlocks, false);
+                if (!requiresFloat64 && ShaderCompiler::ModuleRequiresFloat64(optimized, managedUniformBlocks)) {
+                    Vector<Uint32> layoutLowered;
+                    requiresFloat64 = !ShaderCompiler::FlattenFloat64StorageLayout(optimized, layoutLowered,
+                                                                                   in.enableSpirvValidation) ||
+                                      ShaderCompiler::ModuleRequiresFloat64(layoutLowered, managedUniformBlocks);
+                }
+                if (requiresFloat64) {
+                    artifacts.linkStatus = false;
+                    artifacts.infoLog = std::format(
+                        "Float64 precision unavailable: {} still requires 64-bit floating-point values or external "
+                        "storage layout after optimization; backend has no native Float64 or equivalent emulation.",
+                        MG_Util::ConvertGLEnumToString(stages[i]));
+                    artifacts.program.reset();
+                    spirvHandoff.precisionQualifiedInput.clear();
+                    DeferLog(std::format("ProgramObject {}: Link failed - {}", in.externalIndex, artifacts.infoLog));
+                    return;
+                }
+            }
+        }
+
         // ---- past this point the link cannot fail any more ----
         // Everything left is SPIR-V work, and it belongs to phase B. Hand it what it needs
         // and stop: from the join's point of view this program is now fully linked.

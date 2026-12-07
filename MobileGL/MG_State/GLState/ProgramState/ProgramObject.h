@@ -923,6 +923,17 @@ namespace MobileGL::MG_State::GLState {
 
         Bool GetDeleteStatus() const { return m_deleteStatus; }
         Bool GetLinkStatus() const { return Artifacts().linkStatus; }
+        // GL context bindings own this count. A failed relink can outlive the shader object name.
+        void AddCurrentBinding() { ++m_currentBindingCount; }
+        void RemoveCurrentBinding() {
+            MOBILEGL_ASSERT(m_currentBindingCount > 0, "current program binding underflow");
+            if (m_currentBindingCount > 0 && --m_currentBindingCount == 0) m_preservedExecutable.reset();
+        }
+        const SharedPtr<ProgramObject>& GetPreservedExecutable() const { return m_preservedExecutable; }
+        // A preserved executable has a distinct backend lifetime but shares its transform-feedback owner.
+        Uint64 GetExecutionOwnerLifetimeId() const {
+            return m_executionOwnerLifetimeId ? m_executionOwnerLifetimeId : m_lifetimeId;
+        }
         // GL_PROGRAM_BINARY_RETRIEVABLE_HINT. MobileGL exposes no program binary format
         // (GL_NUM_PROGRAM_BINARY_FORMATS is 0), so the hint is pure state - which is all
         // ARB_get_program_binary requires of it.
@@ -1422,6 +1433,8 @@ namespace MobileGL::MG_State::GLState {
         // the publish half of the join calls it; see the mutable counters below.
         void BumpLinkObservableVersions() const;
         void AddDefaultFragmentShaderIfMissing();
+        // Join the previous link before freezing the executable referenced by a current binding.
+        void PreserveCurrentExecutable();
 
         static Uint64 AllocateLifetimeId();
 
@@ -1460,6 +1473,10 @@ namespace MobileGL::MG_State::GLState {
         GLenum m_requestedXfbBufferMode = GL_INTERLEAVED_ATTRIBS;
 
         Bool m_deleteStatus = false;
+        SizeT m_currentBindingCount = 0;
+        // A failed relink keeps the prior executable alive only while the program is current.
+        mutable SharedPtr<ProgramObject> m_preservedExecutable;
+        Uint64 m_executionOwnerLifetimeId = 0;
         Bool m_binaryRetrievableHint = false;
         Bool m_separable = false;
         // m_separable as of the last link; see GetLinkedSeparable. Latched by Link() rather than

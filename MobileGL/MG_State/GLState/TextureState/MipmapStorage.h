@@ -13,6 +13,7 @@
 #include "MG_Util/Types.h"
 #include "MG_Util/Math/VectorTypes.h"
 #include "TextureTypes.h"
+#include "MipmapByteStorage.h"
 
 namespace MobileGL {
     namespace MG_State {
@@ -40,6 +41,12 @@ namespace MobileGL {
 
             class MipmapStorage {
             public:
+                // Views share the owner. Copying an empty vector would discard its reserved capacity.
+                MipmapStorage() = default;
+                MipmapStorage(const MipmapStorage&) = delete;
+                MipmapStorage& operator=(const MipmapStorage&) = delete;
+                MipmapStorage(MipmapStorage&&) noexcept = default;
+                MipmapStorage& operator=(MipmapStorage&&) noexcept = default;
                 SizeT GetLevelCount() const;
                 void AllocateLevel(Uint level, MipmapInput input);
                 // Discard every level at or above levelCount. AllocateLevel never shrinks, so this
@@ -50,6 +57,10 @@ namespace MobileGL {
                 void* MapData(Uint level);
                 IntVec3 GetTexelSize(Uint level) const;
                 SizeT GetByteSize(Uint level) const;
+                // Metadata queries distinguish logical size, initialized bytes and reserved capacity without faulting
+                // in pages.
+                SizeT GetInitializedByteSize(Uint level) const;
+                SizeT GetReservedByteCapacity(Uint level) const;
                 void MarkDirty(Uint level, bool dirty);
                 bool IsDirty(Uint level) const;
                 // Union a sub-image write's box into the level's pending region and set the
@@ -127,7 +138,8 @@ namespace MobileGL {
                 void EnterFootprintLog(Uint level, const MipmapDirtyRegion& pending);
 
                 Vector<IntVec3> m_texelSizes;
-                Vector<Vector<Uint8>> m_data;
+                Vector<MipmapByteStorage> m_data;
+                Vector<SizeT> m_byteSizes;
                 Vector<bool> m_isDirty;
                 Vector<MipmapDirtyRegion> m_dirtyRegions;
                 // Per level, the disjoint rect list behind m_dirtyRegions' union box.

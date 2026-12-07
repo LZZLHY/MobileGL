@@ -7,6 +7,7 @@
 // End of Source File Header
 
 #include "SwapchainObject.h"
+#include "SwapchainGeometry.h"
 
 #include <span>
 
@@ -220,18 +221,9 @@ namespace MobileGL::MG_Backend::DirectVulkan {
         createInfo.minImageCount = targetImageCount;
         createInfo.imageFormat = pickedSurfaceFormat.format;
         createInfo.imageColorSpace = pickedSurfaceFormat.colorSpace;
-        createInfo.imageExtent = swapchainCaps.currentExtent;
-        if (createInfo.imageExtent.width == UINT32_MAX || createInfo.imageExtent.height == UINT32_MAX) {
-            createInfo.imageExtent.width =
-                std::clamp(desiredExtent.width, swapchainCaps.minImageExtent.width, swapchainCaps.maxImageExtent.width);
-            createInfo.imageExtent.height = std::clamp(desiredExtent.height, swapchainCaps.minImageExtent.height,
-                                                       swapchainCaps.maxImageExtent.height);
-        }
-        const VkExtent2D defaultFramebufferExtent = createInfo.imageExtent;
-        if (swapchainCaps.currentTransform == VK_SURFACE_TRANSFORM_ROTATE_90_BIT_KHR ||
-            swapchainCaps.currentTransform == VK_SURFACE_TRANSFORM_ROTATE_270_BIT_KHR) {
-            std::swap(createInfo.imageExtent.width, createInfo.imageExtent.height);
-        }
+        const auto geometry = ChooseSwapchainGeometry(swapchainCaps, desiredExtent, false);
+        const VkExtent2D defaultFramebufferExtent = geometry.surfaceExtent;
+        createInfo.imageExtent = geometry.imageExtent;
 
         createInfo.imageArrayLayers = 1;
         const VkImageUsageFlags requiredImageUsage = RequiredImageUsage;
@@ -257,7 +249,7 @@ namespace MobileGL::MG_Backend::DirectVulkan {
             createInfo.queueFamilyIndexCount = 0;
             createInfo.pQueueFamilyIndices = nullptr;
         }
-        createInfo.preTransform = swapchainCaps.currentTransform;
+        createInfo.preTransform = geometry.preTransform;
         MGLOG_I("Set swapchain preTransform = %s", string_VkSurfaceTransformFlagBitsKHR(createInfo.preTransform));
         const VkCompositeAlphaFlagBitsKHR compositeAlphaCandidates[] = {
             VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR, VK_COMPOSITE_ALPHA_PRE_MULTIPLIED_BIT_KHR,

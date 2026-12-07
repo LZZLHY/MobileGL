@@ -81,6 +81,11 @@ namespace MobileGL::MG_Config {
         // Disabled by default because validation is a diagnostics-only cost.
         Bool EnableSpirvValidation = false;
         // MOBILEGL_ESPRYT_USE_ANGLE: load ANGLE EGL/GLES libraries.
+        Bool DrawCapture = false;
+        String DrawCapturePath;
+        String DrawCaptureMatch;
+        Uint32 DrawCaptureSkip = 120;
+        Uint32 DrawCaptureCount = 32;
         Bool EsprytUseAngle = false;
 #if defined(MOBILEGL_TRACE_ANGLE_VARIANTS)
         // MOBILEGL_TRACE_ANGLE_VARIANT: signed trace-APK ANGLE build short hash.

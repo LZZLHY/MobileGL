@@ -2102,6 +2102,78 @@ TEST_F(BufferTest, RedefiningAnAdoptedBufferToZeroBytesLeavesItOnTheShadow) {
 // The negative control for the four above: a backend that DECLINES to hand out a mapping
 // leaves the buffer shadow-backed throughout, so a redefinition is just a redefinition -
 // no adoption to give back, and the backend still gets its Respecify.
+// A new GPU use cannot move a persistent pointer already published to the application.
+TEST_F(GeneralBufferTest, ExplicitPersistentMapKeepsItsAddressAcrossGpuUse) {
+    ZeroCopyMockBackend mock;
+    g_zeroCopyMock = &mock;
+    ScopedBackendOps scopedOps(&kZeroCopyMockOps);
+    GLuint buffer = 0;
+    GenBuffers(1, &buffer);
+    BindBuffer(GL_ARRAY_BUFFER, buffer);
+    BufferStorage(GL_ARRAY_BUFFER, 256, nullptr, GL_MAP_WRITE_BIT | GL_MAP_PERSISTENT_BIT);
+    auto object = MG_State::pGLContext->GetBufferObject(buffer);
+    auto* mapped = static_cast<Uint8*>(
+        MapBufferRange(GL_ARRAY_BUFFER, 64, 128, GL_MAP_WRITE_BIT | GL_MAP_PERSISTENT_BIT | GL_MAP_FLUSH_EXPLICIT_BIT));
+    ASSERT_NE(mapped, nullptr);
+    ASSERT_TRUE(object->EnsureGpuResidentStorage());
+    EXPECT_EQ(mapped, object->GetMappedPointer());
+    EXPECT_TRUE(object->GetMappingAccess() & BufferMappingAccessBit::FlushExplicit);
+    mapped[5] = 0x6d;
+    FlushMappedBufferRange(GL_ARRAY_BUFFER, 5, 1);
+    EXPECT_EQ(mock.gpu[69], 0x6d);
+    EXPECT_EQ(mock.flushCalls, 0);
+    EXPECT_EQ(GetError(), GL_NO_ERROR);
+    EXPECT_TRUE(UnmapBuffer(GL_ARRAY_BUFFER));
+    g_zeroCopyMock = nullptr;
+}
+
+// If the backend cannot supply storage, the published shadow map retains its address.
+TEST_F(GeneralBufferTest, PublishedShadowMappingRejectsLateResidency) {
+    ZeroCopyMockBackend mock;
+    mock.provideMap = false;
+    g_zeroCopyMock = &mock;
+    ScopedBackendOps scopedOps(&kZeroCopyMockOps);
+    GLuint buffer = 0;
+    GenBuffers(1, &buffer);
+    BindBuffer(GL_ARRAY_BUFFER, buffer);
+    BufferStorage(GL_ARRAY_BUFFER, 128, nullptr, GL_MAP_WRITE_BIT | GL_MAP_PERSISTENT_BIT);
+    auto object = MG_State::pGLContext->GetBufferObject(buffer);
+    void* mapped =
+        MapBufferRange(GL_ARRAY_BUFFER, 0, 128, GL_MAP_WRITE_BIT | GL_MAP_PERSISTENT_BIT | GL_MAP_FLUSH_EXPLICIT_BIT);
+    ASSERT_NE(mapped, nullptr);
+    mock.provideMap = true;
+    EXPECT_FALSE(object->EnsureGpuResidentStorage());
+    EXPECT_EQ(mapped, object->GetMappedPointer());
+    EXPECT_TRUE(UnmapBuffer(GL_ARRAY_BUFFER));
+    EXPECT_TRUE(object->EnsureGpuResidentStorage());
+    EXPECT_EQ(GetError(), GL_NO_ERROR);
+    g_zeroCopyMock = nullptr;
+}
+
+// A rejected read mapping must leave both entry points unmapped.
+TEST_F(GeneralBufferTest, ReadablePersistentBackingFailureIsReportedByBothEntrypoints) {
+    ZeroCopyMockBackend mock;
+    mock.provideMap = false;
+    g_zeroCopyMock = &mock;
+    ScopedBackendOps scopedOps(&kZeroCopyMockOps);
+    GLuint buffer = 0;
+    GenBuffers(1, &buffer);
+    BindBuffer(GL_ARRAY_BUFFER, buffer);
+    BufferStorage(GL_ARRAY_BUFFER, 128, nullptr, GL_MAP_READ_BIT | GL_MAP_PERSISTENT_BIT);
+    auto object = MG_State::pGLContext->GetBufferObject(buffer);
+    EXPECT_EQ(MapBufferRange(GL_ARRAY_BUFFER, 0, 128, GL_MAP_READ_BIT | GL_MAP_PERSISTENT_BIT), nullptr);
+    EXPECT_EQ(GetError(), GL_OUT_OF_MEMORY);
+    EXPECT_FALSE(object->IsMapped());
+    EXPECT_EQ(MapNamedBufferRange(buffer, 0, 128, GL_MAP_READ_BIT | GL_MAP_PERSISTENT_BIT), nullptr);
+    EXPECT_EQ(GetError(), GL_OUT_OF_MEMORY);
+    EXPECT_FALSE(object->IsMapped());
+    mock.provideMap = true;
+    EXPECT_NE(MapNamedBufferRange(buffer, 0, 128, GL_MAP_READ_BIT | GL_MAP_PERSISTENT_BIT), nullptr);
+    EXPECT_EQ(GetError(), GL_NO_ERROR);
+    EXPECT_TRUE(UnmapNamedBuffer(buffer));
+    g_zeroCopyMock = nullptr;
+}
+
 TEST_F(BufferTest, RedefiningANonAdoptedBufferIsUnchanged) {
     ZeroCopyMockBackend mock;
     mock.provideMap = false;
@@ -2998,4 +3070,38 @@ TEST_F(BufferTest, RespecifyingAStoreWhileItIsMappedDoesNotLandTheStagedBytesInt
 
     DeleteBuffers(1, &buffer);
     g_zeroCopyMock = nullptr;
+}
+
+TEST_F(BufferTest, CopyBindingQueriesTrackIndependentTargetsAndPreservePendingErrors) {
+    using namespace MobileGL::MG_Impl::GLImpl;
+    GLuint names[2]{};
+    GenBuffers(2, names);
+    BindBuffer(GL_COPY_READ_BUFFER, names[0]);
+    BindBuffer(GL_COPY_WRITE_BUFFER, names[1]);
+    BindBuffer(GL_INVALID_ENUM, 0);
+    for (unsigned int i = 0; i < 2; ++i) {
+        const GLenum target = i == 0 ? GL_COPY_READ_BUFFER_BINDING : GL_COPY_WRITE_BUFFER_BINDING;
+        GLint value[2] = {-1, -17};
+        GetIntegerv(target, value);
+        EXPECT_EQ(value[0], static_cast<GLint>(names[i]));
+        EXPECT_EQ(value[1], -17);
+        GLint64 wide = -1;
+        GetInteger64v(target, &wide);
+        EXPECT_EQ(wide, static_cast<GLint64>(names[i]));
+        GLfloat asFloat = -1.0f;
+        GetFloatv(target, &asFloat);
+        EXPECT_FLOAT_EQ(asFloat, static_cast<GLfloat>(names[i]));
+        GLboolean bound = GL_FALSE;
+        GetBooleanv(target, &bound);
+        EXPECT_EQ(bound, GL_TRUE);
+    }
+    EXPECT_EQ(GetError(), GL_INVALID_ENUM);
+    EXPECT_EQ(GetError(), GL_NO_ERROR);
+    DeleteBuffers(2, names);
+    for (const GLenum target : {GL_COPY_READ_BUFFER_BINDING, GL_COPY_WRITE_BUFFER_BINDING}) {
+        GLint value = -1;
+        GetIntegerv(target, &value);
+        EXPECT_EQ(value, 0);
+    }
+    EXPECT_EQ(GetError(), GL_NO_ERROR);
 }

@@ -12,7 +12,7 @@ namespace MobileGL::MG_Impl::EGLImpl {
     // Keep libglvnd routing and direct queries consistent. Device/GBM extensions
     // are absent until their entry points and image paths exist.
     inline constexpr const char* kDeviceExtensionString = "";
-#if defined(__linux__) && !defined(__ANDROID__)
+#if defined(__linux__) && !defined(__ANDROID__) && !defined(__OHOS__)
 // GBM is claimed as a display platform only: a display on a gbm_device is an offscreen display
 // like a surfaceless one (the frames come from the backend, not from the device), and window
 // surfaces on it are refused. Chromium's Wayland GPU process hands its GL implementation nothing
@@ -23,11 +23,11 @@ namespace MobileGL::MG_Impl::EGLImpl {
 #define MOBILEGL_PLATFORM_WAYLAND_EXTENSIONS ""
 #endif
     inline constexpr const char* kPlatformExtensionString =
-        "EGL_EXT_client_extensions EGL_EXT_platform_base EGL_KHR_platform_base "
+        "EGL_EXT_client_extensions "
         "EGL_MESA_platform_surfaceless" MOBILEGL_PLATFORM_WAYLAND_EXTENSIONS;
 #define MOBILEGL_DISPLAY_EXTENSIONS                                                                                    \
-    "EGL_KHR_create_context EGL_KHR_surfaceless_context EGL_KHR_no_config_context EGL_EXT_platform_base "              \
-    "EGL_KHR_platform_base EGL_MESA_platform_surfaceless" MOBILEGL_PLATFORM_WAYLAND_EXTENSIONS
+    "EGL_KHR_create_context EGL_KHR_surfaceless_context EGL_KHR_no_config_context "                                    \
+    "EGL_MESA_platform_surfaceless" MOBILEGL_PLATFORM_WAYLAND_EXTENSIONS
     inline constexpr const char* kDisplayExtensionString = MOBILEGL_DISPLAY_EXTENSIONS;
     // The split client reports a lost server session through glGetGraphicsResetStatus.
     inline constexpr const char* kDisplayExtensionStringWithResetNotification =
@@ -47,6 +47,6 @@ namespace MobileGL::MG_Impl::EGLImpl {
         " EGL_KHR_fence_sync EGL_KHR_wait_sync EGL_ANDROID_native_fence_sync";
 #undef MOBILEGL_DISPLAY_EXTENSIONS
     inline constexpr const char* kClientExtensionString =
-        "EGL_EXT_client_extensions EGL_KHR_create_context EGL_EXT_platform_base "
-        "EGL_KHR_platform_base EGL_MESA_platform_surfaceless" MOBILEGL_PLATFORM_WAYLAND_EXTENSIONS;
+        "EGL_EXT_client_extensions EGL_KHR_create_context "
+        "EGL_MESA_platform_surfaceless" MOBILEGL_PLATFORM_WAYLAND_EXTENSIONS;
 } // namespace MobileGL::MG_Impl::EGLImpl

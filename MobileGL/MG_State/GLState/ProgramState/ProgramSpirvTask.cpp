@@ -221,7 +221,7 @@ namespace MobileGL::MG_State::GLState {
                 artifacts.generatedSpirv.size());
     }
 
-    void ProgramSpirvTask::GenerateSpirv(const ProgramLinkTask::SpirvHandoff& handoff, const Uint externalIndex,
+    void ProgramSpirvTask::GenerateSpirv(ProgramLinkTask::SpirvHandoff& handoff, const Uint externalIndex,
                                          const Bool deferOutputValidationForDirectVulkan,
                                          const Bool enableSpirvValidation, const Bool nativeFloat64,
                                          const Bool demoteTessellationPointSize, const Bool demoteGeometryPointSize,
@@ -243,13 +243,19 @@ namespace MobileGL::MG_State::GLState {
             .program = *handoff.reflection.program,
         };
         MGLOG_D("ProgramObject %u: GenerateSpirv - requesting SPIR-V binary from program", externalIndex);
-        auto binaryResult = ShaderCompiler::GetSpirvBinaryFromProgram(binaryAttrib);
-        if (!binaryResult) {
-            DeferLog(std::format("ProgramObject {}: GenerateSpirv - GetSpirvBinaryFromProgram failed", externalIndex));
-            MOBILEGL_ASSERT(binaryResult, "GetSpirvBinaryFromProgram failed");
-            return; // spirvStatus stays false: linked, but not drawable.
+        if (!handoff.precisionQualifiedInput.empty()) {
+            // Reuse the modules whose precision was already checked by the link task.
+            artifacts.generatedSpirv = Move(handoff.precisionQualifiedInput);
+        } else {
+            auto binaryResult = ShaderCompiler::GetSpirvBinaryFromProgram(binaryAttrib);
+            if (!binaryResult) {
+                DeferLog(
+                    std::format("ProgramObject {}: GenerateSpirv - GetSpirvBinaryFromProgram failed", externalIndex));
+                MOBILEGL_ASSERT(binaryResult, "GetSpirvBinaryFromProgram failed");
+                return;
+            }
+            artifacts.generatedSpirv = Move(binaryResult.value());
         }
-        artifacts.generatedSpirv = Move(binaryResult.value());
         MGLOG_D("ProgramObject %u: GenerateSpirv - generated %zu SPIR-V modules", externalIndex,
                 artifacts.generatedSpirv.size());
 

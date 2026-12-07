@@ -25,7 +25,7 @@
 
 #include <Includes.h>
 
-#if defined(__linux__) && !defined(__ANDROID__)
+#if defined(__linux__) && !defined(__ANDROID__) && !defined(__OHOS__)
 #define MOBILEGL_WAYLAND_WINDOWS 1
 #else
 #define MOBILEGL_WAYLAND_WINDOWS 0

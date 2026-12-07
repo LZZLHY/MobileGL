@@ -1,0 +1,5 @@
+# Demand-zero mip storage
+
+Each mip owns its CPU pixels. Defining an image with unspecified initial contents reserves its entire address range immediately. On systems with anonymous mappings, levels at least 1 MiB in size obtain fresh zero pages from the kernel. Mapping such a level for the first time and writing a small region only touches the pages the caller accesses. Smaller levels and platforms without anonymous mappings use the ordinary allocator. Resizing within an existing mapping preserves written bytes and clears any previously exposed range that becomes visible again.
+
+The production storage regression lives in `tools/host-tests/run_mipmap_pages.py`. Its arguments select the dependency headers, a control checkout and an external output directory. It exercises partial writes, shrink and regrowth, ownership transfer, compressed data, and the resident size of a 128 MiB mip. The retained control is the fork commit `7078c92b79f49d903a1bfadfde9be423fa58e653`, which reserves space at image definition but touches the full level on first mapping.

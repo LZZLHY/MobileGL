@@ -95,6 +95,9 @@ namespace MobileGL {
                 // this constructor is the standalone shape the tests and the process default
                 // context use.
                 GLContext();
+                ~GLContext();
+                GLContext(const GLContext&) = delete;
+                GLContext& operator=(const GLContext&) = delete;
                 explicit GLContext(SharedPtr<ShareGroupState> shareGroup);
 
                 // The GL objects this context shares with every context that shares with it.

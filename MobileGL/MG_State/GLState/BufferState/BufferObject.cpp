@@ -393,8 +393,8 @@ namespace MobileGL::MG_State::GLState {
         MOBILEGL_ASSERT(end <= m_mappedRange.end, "Flush range out of bounds: mappedRange.end (%zu) < end (%zu)",
                         m_mappedRange.end, end);
 
-        // A FLUSH_EXPLICIT map can sit on an adopted store: the map itself never adopts
-        // (only a coherent persistent one does), but a shader storage binding or
+        // A FLUSH_EXPLICIT map can sit on an adopted store: the first map may adopt
+        // it, or a shader storage binding or
         // large-store adoption may have made the buffer resident before the map. The
         // flushed bytes then take the same landing as any other CPU write into an
         // adopted store - a persistent map already wrote them in place and only has
@@ -856,15 +856,22 @@ namespace MobileGL::MG_State::GLState {
 
         if (access & BufferMappingAccessBit::Persistent) {
             m_ownsStagingData = false;
-            // Zero-copy: for a coherent (non-FLUSH_EXPLICIT) persistent write map, ask the
-            // active backend for host-visible, coherent GPU storage and adopt it as the
-            // single source of truth. The backend seeds it from the current shadow before
-            // returning; AdoptPersistentMap then releases the shadow. Falls back to the
-            // shadow when the backend declines (returns null). Only attempted once - the
-            // storage is immutable and outlives unmap/remap.
-            if (!m_resource.IsGpuResident() && (access & BufferMappingAccessBit::Write) &&
-                !(access & BufferMappingAccessBit::FlushExplicit) && TryAdoptResidentStorage(true)) {
-                NotePersistentMapStateChanged();
+            // Adopt before publishing the pointer. The backing allocation is coherent and
+            // readable/writable even when the application asked for an explicit flush or read only.
+            // Split transports cannot lend a device address; they keep their tracked shadow.
+            if (!m_resource.IsGpuResident() && MG_Config::RecordArmAliasesFrontend() &&
+                MG_Pipe::MGPipeResourceSubsystemEnabled()) {
+                if (TryAdoptResidentStorage(true)) {
+                    NotePersistentMapStateChanged();
+                } else if ((access & BufferMappingAccessBit::Read) && !MG_Pipe::MGPipeLocalResourceOpsHaveReadback()) {
+                    // Neither a coherent allocation nor the synchronized readback path can
+                    // deliver later GPU writes. Withdraw the provisional map before reporting failure.
+                    m_isMapped = false;
+                    m_mappingAccess = BufferMappingAccessBit::Null;
+                    m_mappedRange = {};
+                    NotePersistentMapStateChanged();
+                    return nullptr;
+                }
             }
             return m_resource.Bytes() + range.start;
         }

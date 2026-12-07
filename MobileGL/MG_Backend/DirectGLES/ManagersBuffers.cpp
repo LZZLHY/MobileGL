@@ -1131,14 +1131,15 @@ namespace MobileGL::MG_Backend::DirectGLES {
                 BindBufferId(TempBufferTarget, resource->id);
                 const void* initial = seedBytes;
                 g_GLESFuncs.glBufferStorageEXT(TempBufferTarget, static_cast<GLsizeiptr>(size), initial,
-                                               GL_MAP_WRITE_BIT | kMapPersistentBit | kMapCoherentBit |
-                                                   kDynamicStorageBit);
+                                               GL_MAP_READ_BIT | GL_MAP_WRITE_BIT | kMapPersistentBit |
+                                                   kMapCoherentBit | kDynamicStorageBit);
                 // Set as soon as the store exists, not once the map succeeds: the failure
                 // path below leaves this id holding immutable storage, and whoever touches
                 // it next has to know that glBufferData cannot redefine it.
                 resource->immutableStorage = true;
                 void* ptr = g_GLESFuncs.glMapBufferRange(TempBufferTarget, 0, static_cast<GLsizeiptr>(size),
-                                                         GL_MAP_WRITE_BIT | kMapPersistentBit | kMapCoherentBit);
+                                                         GL_MAP_READ_BIT | GL_MAP_WRITE_BIT | kMapPersistentBit |
+                                                             kMapCoherentBit);
                 if (!ptr) {
                     MGLOG_E_ONCE("Ops_H_MapPersistent: glMapBufferRange(persistent) failed for buffer %u",
                                  resource->id);

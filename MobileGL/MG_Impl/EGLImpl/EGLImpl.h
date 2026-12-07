@@ -13,6 +13,8 @@
 #include <mutex>
 
 namespace MobileGL::MG_Impl::EGLImpl {
+    std::uint64_t PresentedSequence();
+
     EGLSurface CreateWindowSurface(EGLDisplay dpy, EGLConfig config, NativeWindowType window,
                                    const EGLint* attrib_list);
     EGLBoolean SwapBuffers(EGLDisplay dpy, EGLSurface draw);

@@ -702,6 +702,14 @@ namespace MobileGL {
                 // module (see its header for the two operations that make it decline), which is
                 // what the backends report: no mobile driver can build such a module.
                 static Bool ModuleDeclaresFloat64(const Vector<Uint32>& spirv);
+                // Determine the Float64 requirement from reachable typed IR, following aggregate values and copied
+                // storage.
+                static Bool ModuleRequiresFloat64(const Vector<Uint32>& spirv,
+                                                  const Vector<String>& managedUniformBlocks = {},
+                                                  bool checkExternalLayouts = true);
+                // Test storage layout equivalence without narrowing live numerical values.
+                static bool FlattenFloat64StorageLayout(const Vector<Uint32>& inputBinary, Vector<Uint32>& outputBinary,
+                                                        bool enableSpirvValidation = false);
 
                 // True when the module is a VERTEX stage that declares a 64-bit float INPUT
                 // variable - `in double`, `in dvec2`, `in dmat3` and so on.

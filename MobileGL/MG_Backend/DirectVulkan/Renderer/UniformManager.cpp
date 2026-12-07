@@ -8,6 +8,7 @@
 
 #include "RenderPassGuard.h"
 #include "UniformManager.h"
+#include "DrawStateCapture.h"
 
 #include "MG_Backend/DirectVulkan/DirectVulkanResourceState.h"
 #include "MG_State/GLState/Core.h"
@@ -1565,6 +1566,7 @@ namespace MobileGL::MG_Backend::DirectVulkan {
     Bool UniformManager::BindProgramUniformBuffers(VkCommandBuffer commandBuffer, const MagmaProgramSource& program,
                                                    const ProgramFactory::VkProgramObject& programObj, Uint32 frameIndex,
                                                    VkPipelineBindPoint bindPoint) {
+        if (MG_Config::Features.DrawCapture) CaptureProgramBinding(program, programObj, frameIndex, bindPoint);
         // This program has a descriptor MobileGL could not resolve (see
         // VkProgramObject::declinedDescriptors). Refusing here is the whole of the decline: the
         // binding is still declared in the layout, so the pipeline is consistent with the shader

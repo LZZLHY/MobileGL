@@ -80,6 +80,12 @@ namespace MobileGL::MG_Backend::DirectVulkan {
         Uint64 GetLinkVersion() const { return m_record->Serial; }
 
         const void* GetUBOData() const { return m_record->GlobalConstants.data(); }
+        // Reflect the immutable program record at bind time; the frontend GL context may belong to another thread.
+        const auto& CaptureUniformLocations() const { return Link().uniformLocations; }
+        Uint CaptureUniformOffset(Uint location) const {
+            const auto& offsets = m_record->Archive->Spirv.uniformOffsets;
+            return location < offsets.size() ? offsets[location] : Program::kInvalidUniformOffset;
+        }
         Uint GetUBOSize() const { return static_cast<Uint>(m_record->GlobalConstants.size()); }
         Uint32 GetUBOContentVersion() const { return m_record->GlobalConstantsVersion; }
         Int GetActiveUniformBlocksCount() const { return static_cast<Int>(Link().glBlockIndexToTProgram.size()); }

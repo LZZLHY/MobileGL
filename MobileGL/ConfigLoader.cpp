@@ -69,7 +69,7 @@ namespace MobileGL::MG_ConfigLoader {
     // file off. The defaults exist only on desktop Linux: an Android app configures its process
     // itself, and a server process (MOBILEGL_IPC_ROLE=server) never reads the clients' file.
     namespace {
-#if defined(__linux__) && !defined(__ANDROID__)
+#if defined(__linux__) && !defined(__ANDROID__) && !defined(__OHOS__)
         constexpr const char* kDefaultConfigFile = "/etc/mobilegl/client.conf";
         constexpr const char* kDefaultBackendFile = "/etc/mobilegl/backend";
 #else
@@ -367,6 +367,11 @@ namespace MobileGL::MG_ConfigLoader {
         features.DisableTimerQuery = QueryEnvFlag("MOBILEGL_DISABLE_TIMERQUERY");
         features.EsprytEnableTextureView = QueryEnvFlag("MOBILEGL_ESPRYT_ENABLE_TEXTURE_VIEW");
         features.EnableSpirvValidation = QueryEnvFlag("MOBILEGL_ENABLE_SPIRV_VALIDATION");
+        features.DrawCapture = QueryEnvFlag("MOBILEGL_DRAW_CAPTURE");
+        QueryEnvVariable("MOBILEGL_DRAW_CAPTURE_PATH", features.DrawCapturePath, "");
+        QueryEnvVariable("MOBILEGL_DRAW_CAPTURE_MATCH", features.DrawCaptureMatch, "");
+        features.DrawCaptureSkip = QueryEnvUint32("MOBILEGL_DRAW_CAPTURE_SKIP", 120, 0, 10000);
+        features.DrawCaptureCount = QueryEnvUint32("MOBILEGL_DRAW_CAPTURE_COUNT", 32, 1, 64);
         features.EsprytUseAngle = QueryEnvFlag("MOBILEGL_ESPRYT_USE_ANGLE");
 #if defined(MOBILEGL_TRACE_ANGLE_VARIANTS)
         QueryEnvVariable("MOBILEGL_TRACE_ANGLE_VARIANT", features.TraceAngleVariant, "");

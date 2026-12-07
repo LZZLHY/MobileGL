@@ -7,6 +7,7 @@
 // End of Source File Header
 
 #pragma once
+#include <MG_Backend/PresentationResult.h>
 #include <Includes.h>
 #include <MG_Backend/BackendFunctions.h>
 #include "MagmaSession.h"
@@ -146,7 +147,7 @@ namespace MobileGL::MG_Backend::DirectVulkan {
     // Always 0: Vulkan cannot synchronously sample the GPU clock (timestamps
     // only exist as vkCmdWriteTimestamp results); the frontend falls back.
     Int64 GetGpuTimestampNs();
-    void Present();
+    PresentationResult Present();
     // eglSwapInterval. Remembered across renderers: one created for a later window surface
     // starts from the app's last request (GetRequestedSwapInterval) instead of the default.
     void SetSwapInterval(Int interval);

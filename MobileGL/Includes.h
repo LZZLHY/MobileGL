@@ -37,8 +37,18 @@
 #include <cstdarg>
 #include <cstring>
 #include <numeric>
+// std::expected is C++23 library machinery that some toolchains at C++23
+// language level still lack entirely - libc++ 15 (e.g. the OpenHarmony SDK)
+// has no <expected> header at all, so even the include must be conditional.
+// MG_Util/ShaderTranspiler/Types.h aliases the vendored tl::expected instead
+// when __cpp_lib_expected is absent.
+#if __has_include(<expected>)
 #include <expected>
+#endif
 #include <iostream>
+// Not transitively provided by <iostream> on every standard library (libc++ 15
+// does not pull it in), and MobileGL uses std::*stringstream directly in many TUs.
+#include <sstream>
 #include <optional>
 #include <algorithm>
 #include <stdexcept>
@@ -110,6 +120,14 @@
 #define VK_USE_PLATFORM_WIN32_KHR
 #elif defined(__APPLE__)
 #define VK_USE_PLATFORM_METAL_EXT
+#elif defined(__OHOS__)
+// OpenHarmony. Must be tested BEFORE __linux__: the OHOS toolchain predefines
+// both __OHOS__ and __linux__, and the __linux__ branch selects
+// VK_USE_PLATFORM_XLIB_KHR, whose vulkan_xlib.h includes <X11/Xlib.h> - which
+// does not exist on OHOS. The OHOS window-system extension is VK_OHOS_surface
+// (gate macro VK_USE_PLATFORM_OHOS, no _KHR suffix); vulkan_ohos.h is provided
+// both by Vulkan-Headers and by the OHOS SDK sysroot.
+#define VK_USE_PLATFORM_OHOS
 #elif defined(__linux__)
 #define VK_USE_PLATFORM_XLIB_KHR
 typedef struct _XDisplay Display;

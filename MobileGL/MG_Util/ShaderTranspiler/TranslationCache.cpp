@@ -38,7 +38,9 @@ namespace MobileGL::MG_Util::ShaderTranspiler {
         //    demoteGeometryPointSize). Phase B now rewrites the cached modules on a device
         //    that cannot host gl_PointSize in tessellation/geometry stages, so a blob
         //    written under 5 says nothing about whether its modules were demoted.
-        constexpr Uint32 kKeyLayoutVersion = 6u;
+        // 7: the OHOS port requires precision qualification before accepting a link.
+        // Cache entries produced by either the prior port or upstream 6 may lack that proof.
+        constexpr Uint32 kKeyLayoutVersion = 7u;
 
         // The repo's existing cache epoch (MG_Config::CacheVersion, the seed
         // ProgramFactory::ComputeHash uses). Strictly redundant for an in-memory

@@ -7,6 +7,9 @@
 // End of Source File Header
 
 #include "../../Includes.h"
+#if MOBILEGL_LOG_ENABLE_HILOG && defined(__OHOS__)
+#include <hilog/log.h>
+#endif
 
 #include <cstring> // std::strcmp, for the spawned-server role check in InitFile
 
@@ -213,6 +216,9 @@ namespace MobileGL {
             return (char*)"Android";
 #elif defined(__APPLE__)
             return (char*)"macOS";
+#elif defined(__OHOS__)
+            // Before __linux__: the OHOS toolchain predefines both.
+            return (char*)"OpenHarmony";
 #elif defined(__linux__)
             return (char*)"Linux";
 #else
@@ -353,6 +359,15 @@ namespace MobileGL {
             __android_log_print(androidLogLevel, "MobileGL", "%.*s", static_cast<int>(out.size() - 1), out.c_str());
 #endif
 
+#if MOBILEGL_LOG_ENABLE_HILOG && defined(__OHOS__)
+            const LogLevel levelOHOS = androidLogLevel >= ANDROID_LOG_FATAL   ? LOG_FATAL
+                                       : androidLogLevel >= ANDROID_LOG_ERROR ? LOG_ERROR
+                                       : androidLogLevel >= ANDROID_LOG_WARN  ? LOG_WARN
+                                       : androidLogLevel >= ANDROID_LOG_INFO  ? LOG_INFO
+                                                                              : LOG_DEBUG;
+            OH_LOG_Print(LOG_APP, levelOHOS, 0, "MobileGL", "%{public}.*s", static_cast<int>(out.size() - 1),
+                         out.c_str());
+#endif
             WriteToFile(out.c_str());
 #if MOBILEGL_BUILD_DISAGGREGATED
             // P9 W3: the forwarder is told the line's severity (LogForwarder, Log.h).

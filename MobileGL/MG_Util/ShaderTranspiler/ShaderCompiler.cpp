@@ -349,7 +349,7 @@ namespace MobileGL {
                     r.log += "Error: [glslang] Cannot compile " + ConvertGLEnumToString(shaderType) + ":\n" +
                              std::string(tshader->getInfoLog());
                     r.errc = -2;
-                    return std::unexpected(r);
+                    return Unexpected(r);
                 }
 
                 return res;
@@ -405,7 +405,7 @@ namespace MobileGL {
                     ResultInfo r;
                     r.log += "Error: [Preprocess] Unsupported shader type: " + ConvertGLEnumToString(shaderType);
                     r.errc = -1;
-                    return std::unexpected(r);
+                    return Unexpected(r);
                 }
 
                 const String source(attrib.sourceStr);
@@ -419,7 +419,7 @@ namespace MobileGL {
                         r.log =
                             "Error: [glslang] Cannot compile " + ConvertGLEnumToString(shaderType) + ":\n" + violation;
                         r.errc = -2;
-                        return std::unexpected(r);
+                        return Unexpected(r);
                     }
                     return result;
                 }
@@ -629,7 +629,7 @@ namespace MobileGL {
                     ResultInfo r;
                     r.log = "Error: [glslang] Cannot link the program:\n" + std::string(program->getInfoLog());
                     r.errc = -3;
-                    return std::unexpected(r);
+                    return Unexpected(r);
                 }
 
                 for (const auto& [name, loc] : attrib.explicitVertexInLocations) {
@@ -662,13 +662,13 @@ namespace MobileGL {
                     ResultInfo r;
                     r.log = *attrib.resourceBindingViolation;
                     r.errc = -5;
-                    return std::unexpected(r);
+                    return Unexpected(r);
                 }
                 if (!mapped) {
                     ResultInfo r;
                     r.log = "Error: [glslang] Cannot mapIO:\n" + std::string(program->getInfoLog());
                     r.errc = -4;
-                    return std::unexpected(r);
+                    return Unexpected(r);
                 }
 
                 return program;
@@ -1385,6 +1385,95 @@ namespace MobileGL {
                     return false;
                 }
             } // namespace
+
+            Bool ShaderCompiler::ModuleRequiresFloat64(const Vector<Uint32>& spirv,
+                                                       const Vector<String>& managedUniformBlocks,
+                                                       const bool checkExternalLayouts) {
+                if (spirv.empty()) return false;
+                auto context = spvtools::BuildModule(
+                    SPV_ENV_VULKAN_1_1, MakeSpirvMessageConsumer("ModuleRequiresFloat64"), spirv.data(), spirv.size());
+                if (!context) return true;
+                auto* types = context->get_type_mgr();
+                auto* definitions = context->get_def_use_mgr();
+                UnorderedMap<Uint32, String> names;
+                for (const auto& debug : context->module()->debugs2()) {
+                    if (debug.opcode() == spv::Op::OpName && debug.NumInOperands() >= 2)
+                        names[debug.GetSingleWordInOperand(0)] = debug.GetInOperand(1).AsString();
+                }
+                // Only values used in reachable instructions impose an arithmetic width.
+                const auto wideValue = [&](const auto& self, const spvtools::opt::analysis::Type* type) -> Bool {
+                    if (!type || type->AsPointer()) return false;
+                    // Inspect nested arrays and structures when evaluating an aggregate value.
+                    if (const auto* scalar = type->AsFloat()) return scalar->width() == 64;
+                    if (const auto* vector = type->AsVector()) return self(self, vector->element_type());
+                    if (const auto* matrix = type->AsMatrix()) return self(self, matrix->element_type());
+                    if (const auto* array = type->AsArray()) return self(self, array->element_type());
+                    if (const auto* structure = type->AsStruct()) {
+                        for (const auto* member : structure->element_types())
+                            if (self(self, member)) return true;
+                    }
+                    if (const auto* runtimeArray = type->AsRuntimeArray())
+                        return self(self, runtimeArray->element_type());
+                    return false;
+                };
+                Bool required = false;
+                for (auto& function : *context->module()) {
+                    function.ForEachInst([&](spvtools::opt::Instruction* instruction) {
+                        if (wideValue(wideValue, types->GetType(instruction->type_id()))) required = true;
+                        instruction->ForEachInId([&](const Uint32* id) {
+                            const auto* value = definitions->GetDef(*id);
+                            if (value && wideValue(wideValue, types->GetType(value->type_id()))) required = true;
+                            // Live external storage requires an equivalent byte layout, even when the read accesses a
+                            // narrow member.
+                            if (checkExternalLayouts && value && value->opcode() == spv::Op::OpVariable &&
+                                value->NumInOperands() >= 1) {
+                                const auto* pointer = types->GetType(value->type_id());
+                                if (pointer && pointer->AsPointer() &&
+                                    wideValue(wideValue, pointer->AsPointer()->pointee_type())) {
+                                    const auto storage =
+                                        static_cast<spv::StorageClass>(value->GetSingleWordInOperand(0));
+                                    if (storage == spv::StorageClass::StorageBuffer) required = true;
+                                    if (storage == spv::StorageClass::Uniform) {
+                                        const auto* pointerInstruction = definitions->GetDef(value->type_id());
+                                        Uint32 blockId =
+                                            pointerInstruction ? pointerInstruction->GetSingleWordInOperand(1) : 0;
+                                        auto* blockType = definitions->GetDef(blockId);
+                                        while (blockType && (blockType->opcode() == spv::Op::OpTypeArray ||
+                                                             blockType->opcode() == spv::Op::OpTypeRuntimeArray)) {
+                                            blockId = blockType->GetSingleWordInOperand(0);
+                                            blockType = definitions->GetDef(blockId);
+                                        }
+                                        const auto name = names.find(blockId);
+                                        if (name == names.end() ||
+                                            std::find(managedUniformBlocks.begin(), managedUniformBlocks.end(),
+                                                      name->second) == managedUniformBlocks.end())
+                                            required = true;
+                                    }
+                                }
+                            }
+                            // A memory copy transfers the pointed-to type and can require its original width.
+                            if (value && (instruction->opcode() == spv::Op::OpCopyMemory ||
+                                          instruction->opcode() == spv::Op::OpCopyMemorySized)) {
+                                const auto* type = types->GetType(value->type_id());
+                                if (type && type->AsPointer() &&
+                                    wideValue(wideValue, type->AsPointer()->pointee_type()))
+                                    required = true;
+                            }
+                        });
+                    });
+                }
+                return required;
+            }
+
+            bool ShaderCompiler::FlattenFloat64StorageLayout(const Vector<Uint32>& inputBinary,
+                                                             Vector<Uint32>& outputBinary,
+                                                             const bool enableSpirvValidation) {
+                // Check layout lowering separately from numerical precision.
+                spvtools::Optimizer optimizer(SPV_ENV_VULKAN_1_1);
+                optimizer.RegisterPass(FlattenFloat64StorageBlockPass::CreateFlattenFloat64StorageBlockPass());
+                return RunOptimizerChecked("FlattenFloat64StorageLayout", optimizer, inputBinary, outputBinary, true,
+                                           enableSpirvValidation);
+            }
 
             Bool ShaderCompiler::ModuleDeclaresFloat64VertexInput(const Vector<Uint32>& spirv) {
                 if (spirv.empty()) {
@@ -2482,14 +2571,14 @@ namespace MobileGL {
                 r.errc = -6;
                 if (spirv.size() < 5) {
                     r.log = "Error: [ARB_gl_spirv] the module is too short to be SPIR-V.";
-                    return std::unexpected(r);
+                    return Unexpected(r);
                 }
                 // 0x07230203 is SPIR-V's magic number. A module in the other byte order is a
                 // legal SPIR-V file but NOT one glShaderBinary accepts: ARB_gl_spirv fixes the
                 // word order to the host's.
                 if (spirv[0] != 0x07230203u) {
                     r.log = "Error: [ARB_gl_spirv] the module does not begin with the SPIR-V magic number.";
-                    return std::unexpected(r);
+                    return Unexpected(r);
                 }
 
                 PrepareSpirvValidation();
@@ -2502,7 +2591,7 @@ namespace MobileGL {
                     });
                 if (!tools.Validate(spirv.data(), spirv.size())) {
                     r.log = "Error: [ARB_gl_spirv] the module failed SPIR-V validation:\n" + diagnostics;
-                    return std::unexpected(r);
+                    return Unexpected(r);
                 }
                 return {};
             }
@@ -2524,7 +2613,7 @@ namespace MobileGL {
                     r.errc = -11;
                     r.log = "Error: [ARB_gl_spirv] the module could not be parsed:\n" +
                             String(session.GetLastErrorString());
-                    return std::unexpected(r);
+                    return Unexpected(r);
                 }
 
                 Uint32 unknownConstantId = 0;
@@ -2534,7 +2623,7 @@ namespace MobileGL {
                     r.errc = -7;
                     r.log = "Error: [ARB_gl_spirv] constant index " + std::to_string(unknownConstantId) +
                             " is not a specialization constant of this module.";
-                    return std::unexpected(r);
+                    return Unexpected(r);
                 }
 
                 // No `if (!entryPoint.empty())` guard any more. ARB_gl_spirv makes pEntryPoint the
@@ -2548,7 +2637,7 @@ namespace MobileGL {
                     r.errc = -8;
                     r.log = "Error: [ARB_gl_spirv] the module has no entry point named '" + entryPoint +
                             "' for this shader stage:\n" + String(session.GetLastErrorString());
-                    return std::unexpected(r);
+                    return Unexpected(r);
                 }
 
                 // Read the declared capture layout, then REMOVE the decorations that describe it.
@@ -2566,7 +2655,7 @@ namespace MobileGL {
                     ResultInfo r;
                     r.errc = -9;
                     r.log = "Error: [ARB_gl_spirv] could not create SPIRV-Cross options for the module.";
-                    return std::unexpected(r);
+                    return Unexpected(r);
                 }
                 // DESKTOP 4.60, not the ESSL 3.20 DecompileShader emits: this source goes back in
                 // at the FRONT of the pipeline, to be parsed by glslang exactly like an
@@ -2591,7 +2680,7 @@ namespace MobileGL {
                     r.errc = -10;
                     r.log = "Error: [ARB_gl_spirv] could not translate the module to GLSL:\n" +
                             String(session.GetLastErrorString());
-                    return std::unexpected(r);
+                    return Unexpected(r);
                 }
                 specialized.glsl = String(emitted);
                 return specialized;
@@ -2617,7 +2706,7 @@ namespace MobileGL {
                     r.log += "Failed to compile the shader to GLSL: \n";
                     r.log += session.GetLastErrorString();
                     r.errc = -5;
-                    return std::unexpected(r);
+                    return Unexpected(r);
                 }
 
                 std::string glsl = result;

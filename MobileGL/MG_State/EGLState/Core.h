@@ -127,6 +127,9 @@ namespace MobileGL {
                                                              void* nativePixmap, const EGLAttrib* attribList);
                 Bool DestroySurface(EGLDisplayHandle display, EGLSurfaceHandle surface);
                 Bool ResizeSurface(EGLDisplayHandle display, EGLSurfaceHandle surface, EGLint width, EGLint height);
+                // Only a window has a presented drawable extent. A zero extent retires that evidence.
+                void UpdateWindowDrawableExtent(EGLDisplayHandle display, EGLSurfaceHandle surface, Uint32 width,
+                                                Uint32 height);
                 Bool QuerySurface(EGLDisplayHandle display, EGLSurfaceHandle surface, EGLint attribute,
                                   EGLint* value) const;
                 Bool ValidateSurface(EGLSurfaceHandle surface) const;

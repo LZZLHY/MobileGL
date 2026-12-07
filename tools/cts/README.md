@@ -31,6 +31,13 @@ manifest records provenance and the runner settings used to validate a resume.
 
 ## Desktop Linux workflow
 
+The following focused probes use the selected MobileGL library or its exact build objects:
+
+- `probe/egl_client_extension_contract.py` checks the client extension list against resolved entry points.
+- `probe/fp64_link_contract.py`, `probe/fp64_layout_contract.py`, and `probe/fp64_tf_owner_contract.py` cover link status, storage layout, and transform feedback during a failed relink.
+- `scripts/run_fp64_cpu_contract.py` checks typed IR and the translation cache, including a control seeded with a previous key layout. Supply the Linux Ninja build directory and a fresh output directory outside the checkout.
+
+
 The `mobilegl-desktop` target builds `glcts` as an ordinary host executable that
 reaches OpenGL only through `libMobileGL.so`. Both backends run headless with no
 GPU at all, which makes this the cheapest way to measure a single test group

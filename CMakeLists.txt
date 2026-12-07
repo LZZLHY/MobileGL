@@ -20,14 +20,21 @@ option(MOBILEGL_IOS               "Build MobileGL for iOS instead of macOS when 
 # compiled, no include path is added, and no library is linked, so
 # `nm --defined-only libMobileGL.so | grep -i MG_Remote` is empty. That emptiness is one of the
 # two byte-level equalities the plan's validation gates keep (section 10.3).
-option(MOBILEGL_BUILD_DISAGGREGATED "Build the MG_Remote transport layer (two-process shape)" ON)
+if(CMAKE_SYSTEM_NAME STREQUAL "OHOS")
+    set(MOBILEGL_OHOS TRUE)
+    set(MOBILEGL_SPLIT_DEFAULT OFF)
+    add_compile_definitions(_LIBCPP_ENABLE_EXPERIMENTAL)
+else()
+    set(MOBILEGL_SPLIT_DEFAULT ON)
+endif()
+option(MOBILEGL_BUILD_DISAGGREGATED "Build the MG_Remote transport layer (two-process shape)" ${MOBILEGL_SPLIT_DEFAULT})
 # The in-process split shape (ARCHITECTURE.md §16), ON by default with the option above: both
 # roles in ONE process, talking over the same SEG_CMD ring and the same G3 codec a spawned server
 # would use. It IMPLIES MOBILEGL_BUILD_DISAGGREGATED (below) and additionally admits the
 # role-isolation shims that only make sense when the two roles share an address space. It is a
 # SUPERSET, never a substitute: MOBILEGL_TRANSPORT=inproc is what selects the shape at run time,
 # and this option only decides whether the shims are compiled in.
-option(MOBILEGL_BUILD_DISAGGREGATED_INPROC "Compile the in-process (one-process, two-role) split shims; implies MOBILEGL_BUILD_DISAGGREGATED" ON)
+option(MOBILEGL_BUILD_DISAGGREGATED_INPROC "Compile the in-process (one-process, two-role) split shims; implies MOBILEGL_BUILD_DISAGGREGATED" ${MOBILEGL_SPLIT_DEFAULT})
 option(MOBILEGL_BUILD_SERVER_SPIKE "Build the P0 spike-A MobileGLServer delivery-chain executable (Android only)" OFF)
 option(MOBILEGL_BUILD_EXTMEM_PROBE "Package tools/spikes/extmem_probe as libMobileGLExtmemProbe.so for the trace APK's exec hook (P11 A3, Android only)" OFF)
 option(MOBILEGL_EXTMEM_PROBE_AS_SERVER "Spike only (P11 B2 step 1): also package the probe as libMobileGLServer.so, the real server as libMobileGLServerReal.so" OFF)
@@ -53,9 +60,12 @@ unset(MOBILEGL_PIPE_LEGACY_MEMOS CACHE)
 set(MOBILEGL_LOG_ACTIVE_LEVEL "MOBILEGL_LOG_LEVEL_INFO" CACHE STRING "MobileGL active log level macro")
 set(MOBILEGL_VULKAN_LIBRARY "" CACHE FILEPATH "Vulkan loader/MoltenVK library to link for iOS builds")
 
-if (ANDROID)
+if (ANDROID OR MOBILEGL_OHOS)
     set(MOBILEGL_BUILD_TEST       OFF CACHE BOOL "Build MobileGL tests"      FORCE)
     set(MOBILEGL_BUILD_BENCHMARK  OFF CACHE BOOL "Build MobileGL benchmarks" FORCE)
+endif()
+
+if (ANDROID)
 
     # ------- Android API level policy: minimum 26, decided here and only here -------
     # MobileGL ships against API 26: the codebase must not use any API introduced
@@ -299,6 +309,12 @@ configure_file(
 
 include_directories(${CMAKE_BINARY_DIR}/generated)
 
+if(CMAKE_SYSTEM_NAME STREQUAL "OHOS")
+    # __FILE__ in graphics diagnostics must identify the source, not the build machine.
+    add_compile_options("-ffile-prefix-map=${CMAKE_CURRENT_SOURCE_DIR}=MobileGL"
+                        "-ffile-prefix-map=${CMAKE_CURRENT_BINARY_DIR}=MobileGL-build")
+endif()
+
 set(ENABLE_RTTI                ON  CACHE BOOL "Enables RTTI (will be took by glslang)" FORCE)
 
 set(ENABLE_GLSLANG_BINARIES    OFF CACHE BOOL "Enable glslangValidator/spirv-remap" FORCE)
@@ -326,6 +342,29 @@ set(SPIRV_REFLECT_INSTALL        OFF CACHE BOOL "Whether to install" FORCE)
 # add_subdirectory(3rdparty/DiligentCore)
 add_subdirectory(3rdparty/glslang)
 add_subdirectory(3rdparty/SPIRV-Cross)
+if(CMAKE_SYSTEM_NAME STREQUAL "OHOS")
+    # The upstream C API embeds configure time and git describe (which varies with
+    # the available tags). Use the dependency's immutable commit metadata instead.
+    function(mobilegl_record_spirv_cross_revision)
+        set(source "${CMAKE_CURRENT_SOURCE_DIR}/3rdparty/SPIRV-Cross")
+        set(spirv-cross-build-version "unknown")
+        set(spirv-cross-timestamp "unknown")
+        if(EXISTS "${source}/.git")
+            execute_process(COMMAND git show -s "--format=%H|%cI" HEAD
+                WORKING_DIRECTORY "${source}" RESULT_VARIABLE status
+                OUTPUT_VARIABLE identity OUTPUT_STRIP_TRAILING_WHITESPACE)
+            if(NOT status EQUAL 0 OR NOT identity MATCHES "^([0-9a-f]+)[|](.+)$")
+                message(FATAL_ERROR "Cannot identify the checked-out SPIRV-Cross revision")
+            endif()
+            set(spirv-cross-build-version "${CMAKE_MATCH_1}")
+            set(spirv-cross-timestamp "${CMAKE_MATCH_2}")
+        endif()
+        configure_file("${source}/cmake/gitversion.in.h"
+            "${CMAKE_CURRENT_BINARY_DIR}/3rdparty/SPIRV-Cross/gitversion.h" @ONLY)
+    endfunction()
+    mobilegl_record_spirv_cross_revision()
+endif()
+
 add_subdirectory(3rdparty/VulkanMemoryAllocator)
 add_subdirectory(3rdparty/Vulkan-Headers)
 add_subdirectory(3rdparty/Vulkan-Utility-Libraries)
@@ -556,7 +595,8 @@ set(SOURCE_FILES
     MobileGL/MG_Backend/DirectVulkan/Renderer/FrameContext.cpp
     MobileGL/MG_Backend/DirectVulkan/Renderer/PipelineFactory.cpp
     MobileGL/MG_Backend/DirectVulkan/Renderer/ProgramFactory.cpp
-        MobileGL/MG_Backend/DirectVulkan/Renderer/UniformManager.cpp
+    MobileGL/MG_Backend/DirectVulkan/Renderer/UniformManager.cpp
+    MobileGL/MG_Backend/DirectVulkan/Renderer/DrawStateCapture.cpp
     MobileGL/MG_Backend/DirectVulkan/Renderer/BufferArena.cpp
     MobileGL/MG_Backend/DirectVulkan/Renderer/VkBufferManager.cpp
     MobileGL/MG_Backend/DirectVulkan/Renderer/VertexInputStateBuilder.cpp
@@ -792,6 +832,10 @@ list(APPEND SOURCE_FILES
     MobileGL/MG_Backend/Record/RecordVerbSink.cpp
 )
 
+if (MOBILEGL_OHOS)
+    list(FILTER SOURCE_FILES EXCLUDE REGEX "/GLXImpl/|/GlvndVendor[.]cpp$|/WaylandWindow[.]cpp$")
+endif()
+
 if (APPLE AND NOT MOBILEGL_IOS)
     list(APPEND SOURCE_FILES
         MobileGL/MG_Impl/CGLImpl/CGLImpl.cpp
@@ -990,7 +1034,7 @@ endif()
 
 target_link_libraries(${CMAKE_PROJECT_NAME} PUBLIC mgl_build_iface)
 
-if(UNIX AND NOT APPLE AND NOT ANDROID)
+if(UNIX AND NOT APPLE AND NOT ANDROID AND NOT MOBILEGL_OHOS)
     foreach(MOBILEGL_LOADER_ALIAS
             libEGL.so libEGL.so.1 libGL.so libGL.so.1 libGLX_mobilegl.so.0)
         add_custom_command(TARGET ${CMAKE_PROJECT_NAME} POST_BUILD
@@ -1014,7 +1058,7 @@ if(WIN32)
     )
 endif()
 
-if(NOT ANDROID)
+if(NOT ANDROID AND NOT MOBILEGL_OHOS)
     add_library(${CMAKE_PROJECT_NAME}_s STATIC
         ${MGL_MODULE_OBJECTS}
     )
@@ -1058,7 +1102,7 @@ endif()
 # docs/archive/notes/anland/plan-ahb-dmabuf.md. libMobileGL.so exports the shared-image C ABI
 # (MG_Impl/SharedImageApi.h); mobilegl_gbm.so (MG_Gbm/) is a separate GBM loader module that reaches
 # it through dlsym. Self-contained: nothing outside this block refers to either.
-if (MOBILEGL_BUILD_DISAGGREGATED AND UNIX AND NOT APPLE AND NOT ANDROID)
+if (MOBILEGL_BUILD_DISAGGREGATED AND UNIX AND NOT APPLE AND NOT ANDROID AND NOT MOBILEGL_OHOS)
     target_sources(${CMAKE_PROJECT_NAME} PRIVATE MobileGL/MG_Impl/SharedImageApi.cpp)
     add_subdirectory(MobileGL/MG_Gbm)
 endif()
@@ -1072,7 +1116,7 @@ endif()
 # installed or loaded. NOT in a verify build: the G4 comparator reads both halves by design (its
 # MGPipeVerifyReadHook and the program-artifact codec are frontend code the server half calls), the
 # baseline is the shipped split shape's, and a verify build never ships.
-if (MOBILEGL_BUILD_DISAGGREGATED AND NOT MOBILEGL_PIPE_VERIFY AND UNIX AND NOT APPLE AND NOT ANDROID)
+if (MOBILEGL_BUILD_DISAGGREGATED AND NOT MOBILEGL_PIPE_VERIFY AND UNIX AND NOT APPLE AND NOT ANDROID AND NOT MOBILEGL_OHOS)
     find_package(Python3 COMPONENTS Interpreter QUIET)
     if (Python3_Interpreter_FOUND)
         set(MGL_SERVER_LINK_RSP "${CMAKE_BINARY_DIR}/mgl_server_link_exemptions.rsp")
@@ -1114,6 +1158,37 @@ if (ANDROID)
         log
         vulkan
     )
+endif()
+
+if (MOBILEGL_OHOS)
+    # Vulkan entry points are link-time references (same as the ANDROID block
+    # above); the OHOS SDK sysroot provides libvulkan.so - including
+    # vkCreateSurfaceOHOS (verified exported). Vulkan HEADERS keep coming from
+    # 3rdparty/Vulkan-Headers through the Vulkan::UtilityHeaders link
+    # interface, exactly like every other platform. hilog_ndk.z is the system
+    # log sink (Log.cpp), the OHOS counterpart of ANDROID's liblog.
+    target_link_libraries(${CMAKE_PROJECT_NAME} PUBLIC vulkan hilog_ndk.z native_image native_window)
+
+    # Pairs with the _LIBCPP_ENABLE_EXPERIMENTAL definition above: on
+    # libc++ 15 the <format> RUNTIME pieces (std::format_error's destructor,
+    # typeinfo and vtable) live in libc++experimental.a - they are in neither
+    # libc++.a nor the shared libc++. Without this the link fails at exactly
+    # those three symbols (measured with OHOS_STL=c++_static).
+    target_link_libraries(${CMAKE_PROJECT_NAME} PUBLIC c++experimental)
+
+    # Keep the dynamic-symbol surface to the intended loader API (egl* / gl*,
+    # all tagged MOBILEGL_EXPORT with explicit default visibility). Without
+    # this every statically linked archive - glslang, SPIRV-Tools,
+    # SPIRV-Cross, xxHash, and the static libc++ itself - re-exports its
+    # symbols from the DSO (measured: 10801 mangled C++ exports). This is the
+    # same concern the APPLE block below solves with -exported_symbols_list:
+    # a host process can carry its own incompatible copies of those libraries
+    # (Minecraft loads lwjgl-shaderc / lwjgl-spvc natives embedding glslang
+    # and SPIRV-Cross), and default visibility lets the copies interpose.
+    target_link_options(${CMAKE_PROJECT_NAME} PRIVATE "LINKER:--exclude-libs,ALL")
+    # The process also contains system GLES and MobileGlues. Keep this EGL
+    # provider's GL function table bound to this DSO, even under RTLD_GLOBAL.
+    target_link_options(${CMAKE_PROJECT_NAME} PRIVATE "LINKER:-Bsymbolic-functions")
 endif()
 
 if (APPLE AND NOT MOBILEGL_IOS)
@@ -1170,7 +1245,7 @@ if (APPLE AND MOBILEGL_IOS)
     endif()
 endif()
 
-if (NOT ANDROID AND NOT MOBILEGL_IOS)
+if (NOT ANDROID AND NOT MOBILEGL_IOS AND NOT MOBILEGL_OHOS)
     find_package(Vulkan)
     if (Vulkan_FOUND)
         target_link_libraries(mgl_build_iface INTERFACE Vulkan::Vulkan Vulkan::Headers)
@@ -1189,7 +1264,7 @@ if (NOT DEFINED CMAKE_GTEST_DISCOVER_TESTS_DISCOVERY_MODE)
     set(CMAKE_GTEST_DISCOVER_TESTS_DISCOVERY_MODE PRE_TEST)
 endif()
 
-if (NOT ANDROID)
+if (NOT ANDROID AND NOT MOBILEGL_OHOS)
     # Enable testing in the top-level scope so a CTestTestfile.cmake is emitted
     # at the build-tree root. This lets `ctest` be invoked from the top-level
     # build directory (IDE "run all tests", CI) and discover every test in the

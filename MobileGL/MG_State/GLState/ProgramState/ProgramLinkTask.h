@@ -111,6 +111,8 @@ namespace MobileGL::MG_State::GLState {
             // GL enum per entry of `in.shaders`, in the same order (GetSpirvBinaryFromProgram
             // walks it to pick the intermediates).
             Vector<GLenum> shaderTypes;
+            // A non-native backend must establish equivalent value and layout semantics before installing the link.
+            Vector<Vector<Uint32>> precisionQualifiedInput;
             // The reflection slice BuildGlobalUboRouting consumes: {program, uniformLocations,
             // uniformIndexInTProgram, tProgramUniformIndexToGl, maxUniformLocation}. Carried
             // as a LinkArtifacts with only those five fields set, so the routing pass can keep

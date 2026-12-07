@@ -16,6 +16,8 @@ namespace MobileGL {
             struct MipmapInput {
                 IntVec3 texelSize = {0, 0, 0};
                 SizeT byteSize = 0;
+                // Only request deferred CPU initialization when the API leaves the initial contents undefined.
+                Bool deferCpuInitialization = false;
             };
         } // namespace GLState
     } // namespace MG_State

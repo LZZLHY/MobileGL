@@ -27,6 +27,10 @@ namespace {
     }
 } // namespace
 
+MOBILEGL_API std::uint64_t mobileglGetPresentedSequenceV1(void) {
+    return MobileGL::MG_Impl::EGLImpl::PresentedSequence();
+}
+
 MOBILEGL_EGL_API EGLSurface eglCreateWindowSurface(EGLDisplay dpy, EGLConfig config, NativeWindowType window,
                                                    const EGLint* attrib_list) {
     const MobileGL::MG_Impl::EGLImpl::StreamLockScope mglStreamLock;

@@ -480,6 +480,10 @@ namespace MobileGL::MG_State {
 
             // A deletion flagged while the program was current takes effect the moment it
             // stops being current.
+            if (previous != m_currentProgram) {
+                if (previous) previous->RemoveCurrentBinding();
+                if (m_currentProgram) m_currentProgram->AddCurrentBinding();
+            }
             if (previous != nullptr && previous != m_currentProgram && previous->GetDeleteStatus()) {
                 const Uint previousName = previous->GetExternalIndex();
                 if (programs.HasProgramSlot(previousName) && programs.GetProgramObject(previousName) == previous) {
@@ -720,6 +724,9 @@ namespace MobileGL::MG_State {
                 // gate through GetGeneratedSpirv() deeper inside the same draw, and memoizes
                 // under a version the publish has already superseded.
                 currentProgram->JoinLinkAndSpirv();
+                // Drawing keeps the installed executable across a failed relink.
+                if (!currentProgram->GetLinkStatus() && currentProgram->GetPreservedExecutable())
+                    return currentProgram->GetPreservedExecutable();
                 return currentProgram;
             }
             if (m_boundProgramPipeline == 0) return nullProgram;
@@ -864,6 +871,9 @@ namespace MobileGL::MG_State {
                 // Same join contract as GetProgramForDraw's glUseProgram half - see the note
                 // there. A dispatch reads the same non-artifact versions a draw does.
                 currentProgram->JoinLinkAndSpirv();
+                // Dispatch uses the same installed executable as drawing.
+                if (!currentProgram->GetLinkStatus() && currentProgram->GetPreservedExecutable())
+                    return currentProgram->GetPreservedExecutable();
                 return currentProgram;
             }
             if (m_boundProgramPipeline == 0) return nullProgram;
@@ -1412,6 +1422,10 @@ namespace MobileGL::MG_State {
             return m_wireEpoch != 0 && m_wireEpoch != CurrentWireEpoch();
         }
 #endif
+
+        GLContext::~GLContext() {
+            if (m_currentProgram) m_currentProgram->RemoveCurrentBinding();
+        }
 
         GLContext::GLContext() : GLContext(MakeShared<ShareGroupState>()) {}
 

@@ -258,6 +258,7 @@ namespace MobileGL {
                 if (m_data.size() < requiredLevelCount) {
                     m_data.reserve(std::bit_ceil(requiredLevelCount));
                     m_data.resize(requiredLevelCount);
+                    m_byteSizes.resize(requiredLevelCount, 0);
                     m_texelSizes.reserve(std::bit_ceil(requiredLevelCount));
                     m_texelSizes.resize(requiredLevelCount);
                     m_isDirty.resize(requiredLevelCount, false);
@@ -289,7 +290,11 @@ namespace MobileGL {
                     m_footprintWrites[level].clear();
                 }
                 auto& data = m_data[level];
-                data.resize(input.byteSize, 0);
+                if (input.deferCpuInitialization && data.empty())
+                    data.reserve(input.byteSize);
+                else
+                    data.resize(input.byteSize, 0);
+                m_byteSizes[level] = input.byteSize;
 
                 // Respecifying a level drops whatever compressed image it used to hold. Without this,
                 // a glTexImage2D or glTexStorage2D over a level a previous glCompressedTexImage2D had
@@ -363,6 +368,7 @@ namespace MobileGL {
                 if (levelCount >= m_data.size()) return;
 
                 m_data.resize(levelCount);
+                m_byteSizes.resize(levelCount);
                 m_texelSizes.resize(levelCount);
                 m_isDirty.resize(levelCount);
                 m_dirtyRegions.resize(levelCount);
@@ -380,9 +386,11 @@ namespace MobileGL {
                 auto& targetData = m_data;
                 MOBILEGL_ASSERT(level < targetData.size(), "UpdateSubData: level out of range");
                 auto& levelData = targetData[level];
-                MOBILEGL_ASSERT(input.size <= levelData.size(), "UpdateSubData: input data larger than allocated");
+                MOBILEGL_ASSERT(input.size <= GetByteSize(level), "UpdateSubData: input data larger than allocated");
 
                 if (input.data && input.size > 0) {
+                    // Materialize the address range before the first CPU write.
+                    MapData(level);
                     const Uint8* src = static_cast<const Uint8*>(input.data);
                     // Clamp so a size mismatch can never write past the allocation.
                     Memcpy(levelData.data(), src, std::min(input.size, levelData.size()));
@@ -397,6 +405,8 @@ namespace MobileGL {
                 auto& targetData = m_data;
                 MOBILEGL_ASSERT(level < targetData.size(), "UpdateSubData: level out of range");
                 auto& levelData = targetData[level];
+                // Fresh anonymous pages are zero-filled without touching the entire mip.
+                if (levelData.size() < m_byteSizes[level]) levelData.resize(m_byteSizes[level], 0);
                 return levelData.data();
             }
 
@@ -413,8 +423,15 @@ namespace MobileGL {
 #if MOBILEGL_BUILD_DISAGGREGATED
                 RefuseLegacyTextureShapeReadFromApplyThread("GetMipmapByteSize");
 #endif
-                if (level >= m_data.size()) return 0;
-                return m_data[level].size();
+                return level < m_byteSizes.size() ? m_byteSizes[level] : 0;
+            }
+
+            SizeT MipmapStorage::GetInitializedByteSize(Uint level) const {
+                return level < m_data.size() ? m_data[level].size() : 0;
+            }
+
+            SizeT MipmapStorage::GetReservedByteCapacity(Uint level) const {
+                return level < m_data.size() ? m_data[level].capacity() : 0;
             }
 
             void MipmapStorage::MarkDirty(Uint level, bool dirty) {

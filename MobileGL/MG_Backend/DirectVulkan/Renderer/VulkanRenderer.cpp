@@ -7,6 +7,10 @@
 // End of Source File Header
 
 #include "VulkanRendererInternal.h"
+#if defined(VK_USE_PLATFORM_OHOS)
+#include <native_image/native_image.h>
+#include <native_window/external_window.h>
+#endif
 
 namespace MobileGL::MG_Backend::DirectVulkan {
 #if defined(__APPLE__)
@@ -450,7 +454,14 @@ namespace MobileGL::MG_Backend::DirectVulkan {
             DestroyAllocator();
             if (m_device) vkDestroyDevice(m_device, nullptr);
             if (m_surface) vkDestroySurfaceKHR(m_instance, m_surface, nullptr);
-#if defined(VK_USE_PLATFORM_ANDROID_KHR)
+#if defined(VK_USE_PLATFORM_OHOS)
+            // The consumer owns this offscreen queue and lends the native window to Vulkan.
+            if (m_fallbackImageReader) {
+                auto* image = static_cast<OH_NativeImage*>(m_fallbackImageReader);
+                OH_NativeImage_Destroy(&image);
+                m_fallbackImageReader = nullptr;
+            }
+#elif defined(VK_USE_PLATFORM_ANDROID_KHR)
             if (m_fallbackImageReader) {
                 const auto deleteReader =
                     reinterpret_cast<void (*)(void*)>(dlsym(m_platformLibrary, "AImageReader_delete"));
@@ -630,7 +641,14 @@ namespace MobileGL::MG_Backend::DirectVulkan {
         }
 #endif
 
-#if defined(VK_USE_PLATFORM_ANDROID_KHR)
+#if defined(VK_USE_PLATFORM_OHOS)
+        // The consumer owns this offscreen queue and lends the native window to Vulkan.
+        if (m_fallbackImageReader) {
+            auto* image = static_cast<OH_NativeImage*>(m_fallbackImageReader);
+            OH_NativeImage_Destroy(&image);
+            m_fallbackImageReader = nullptr;
+        }
+#elif defined(VK_USE_PLATFORM_ANDROID_KHR)
         // The AImageReader owns the ANativeWindow the pbuffer fallback handed to the
         // WSI, so it outlives the surface and is released only here.
         if (m_fallbackImageReader != nullptr && m_platformLibrary != nullptr) {

@@ -1343,8 +1343,14 @@ namespace MobileGL::MG_Impl::GLImpl {
             return nullptr;
         }
 
-        return bufferObject->AcquireMemoryRange({static_cast<SizeT>(offset), static_cast<SizeT>(offset + length)},
-                                                ApplyCoherentAsFlush(accessBits));
+        void* result = bufferObject->AcquireMemoryRange(
+            {static_cast<SizeT>(offset), static_cast<SizeT>(offset + length)}, ApplyCoherentAsFlush(accessBits));
+        if (!result) {
+            MG_State::pGLContext->RecordError(
+                ErrorCode::OutOfMemory,
+                MakeUnique<GenericErrorInfo>("MG_Impl/GLImpl", __func__, "Failed to map buffer storage."));
+        }
+        return result;
     }
 
     GLboolean UnmapNamedBuffer_State(GLuint buffer) {

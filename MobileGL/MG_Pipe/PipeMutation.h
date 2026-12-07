@@ -100,6 +100,9 @@ namespace MobileGL::MG_Pipe {
     // today: one backend deliberately does not implement it and the caller has a different
     // path when it is absent (BufferObject::FillSubData).
     Bool MGPipeResourceOpsHaveSubDataResident();
+    // Whether an in-process backend can refresh a shadow when a readable persistent map
+    // could not acquire coherent device storage. Wire transports have their own readback path.
+    Bool MGPipeLocalResourceOpsHaveReadback();
 
     // Minted from the constructor and released from the destructor, both unconditionally in
     // a push build: a handle is CLIENT state and set_vertex_buffers names it whether or not

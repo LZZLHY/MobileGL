@@ -7,6 +7,7 @@
 // End of Source File Header
 
 #include "Core.h"
+#include <limits>
 #include <EGL/eglext.h>
 #include <MG_Util/X11/DisplayGuard.h>
 
@@ -39,7 +40,7 @@ namespace MobileGL {
                 }
 
                 EGLint QueryDefaultX11VisualId() {
-#if defined(__linux__) && !defined(__ANDROID__)
+#if defined(__linux__) && !defined(__ANDROID__) && !defined(__OHOS__)
                     const char* displayName = std::getenv("DISPLAY");
                     // Never the display this process serves: an X server drawing with MobileGL
                     // (Xwayland's glamor) would wait on its own socket (MG_Util/X11/DisplayGuard.h).
@@ -1373,6 +1374,20 @@ namespace MobileGL {
                 return true;
             }
 #endif
+
+            void EGLContext::UpdateWindowDrawableExtent(EGLDisplayHandle display, EGLSurfaceHandle surface,
+                                                        Uint32 width, Uint32 height) {
+                const std::lock_guard<std::recursive_mutex> lock(m_mutex);
+                const auto it = m_surfaces.find(surface);
+                if (it == m_surfaces.end() || it->second.Display != display) return;
+                auto& object = it->second;
+                if (object.Type != SurfaceType::Window && object.Type != SurfaceType::PlatformWindow) return;
+                const bool valid = !object.DestroyPending && width && height &&
+                                   width <= std::numeric_limits<EGLint>::max() &&
+                                   height <= std::numeric_limits<EGLint>::max();
+                object.Width = valid ? static_cast<EGLint>(width) : 0;
+                object.Height = valid ? static_cast<EGLint>(height) : 0;
+            }
 
             Bool EGLContext::QuerySurface(EGLDisplayHandle display, EGLSurfaceHandle surface, EGLint attribute,
                                           EGLint* value) const {

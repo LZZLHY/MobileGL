@@ -485,7 +485,7 @@ namespace MobileGL::MG_Backend::DirectGLES {
                 static_cast<int>(stencilFormat));
     }
 
-#if defined(__linux__) && !defined(__ANDROID__)
+#if defined(__linux__) && !defined(__ANDROID__) && !defined(__OHOS__)
     static void* OpenX11Lib() {
         void* x11Lib = dlopen("libX11.so.6", RTLD_LOCAL | RTLD_NOW);
         if (!x11Lib) {
@@ -496,7 +496,7 @@ namespace MobileGL::MG_Backend::DirectGLES {
 #endif
 
     static EGLint QueryDefaultX11VisualId() {
-#if defined(__linux__) && !defined(__ANDROID__)
+#if defined(__linux__) && !defined(__ANDROID__) && !defined(__OHOS__)
         const char* displayName = std::getenv("DISPLAY");
         if (!displayName || !MG_Util::X11::MayDialX11Display(displayName)) {
             return 0;
@@ -540,7 +540,7 @@ namespace MobileGL::MG_Backend::DirectGLES {
     }
 
     static EGLint QueryX11WindowVisualId(NativeWindowType window) {
-#if defined(__linux__) && !defined(__ANDROID__) && __has_include(<X11/Xlib.h>)
+#if defined(__linux__) && !defined(__ANDROID__) && !defined(__OHOS__) && __has_include(<X11/Xlib.h>)
         if (!window) {
             return 0;
         }
