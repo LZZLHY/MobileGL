@@ -8,6 +8,7 @@
 
 #include "RenderPassGuard.h"
 #include "VkTextureManager.h"
+#include "TextureUploadRegion.h"
 
 #include "ProgramFactory.h"
 
@@ -1352,6 +1353,8 @@ namespace MobileGL::MG_Backend::DirectVulkan {
             Vector<Uint8> owned;
             VkDeviceSize offset = 0;
         };
+        const VkDeviceSize copyAlignment = TextureCopyAlignment(
+            resource.aspect == VK_IMAGE_ASPECT_COLOR_BIT ? vkuFormatTexelBlockSize(resource.format) : 1);
         Vector<WireUploadItem> items;
         VkDeviceSize stagingSize = 0;
         Bool incomplete = false;
@@ -1403,36 +1406,14 @@ namespace MobileGL::MG_Backend::DirectVulkan {
                 incomplete = true;
                 continue;
             }
-            WireUploadItem item{};
-            item.uploadTarget = uploadTarget;
-            item.level = level;
-            item.baseArrayLayer = ResolveUploadArrayLayer(static_cast<TextureUploadTarget>(uploadTarget));
-            item.texelSize = texelSize;
-            if (!ConvertWireLevelBytes(bytes, byteSize, texelSize, resource.format, resource.aspect, internalFormat,
-                                       formatInfo, item.owned, item.source, item.byteSize)) {
-                MGLOG_E_ONCE("Magma wire texture {slot=%u, gen=%u}: no shadow-to-image conversion for format %d; "
-                             "level %u left pending",
-                             handle.Slot, handle.Gen, static_cast<Int>(resource.format), static_cast<Uint32>(level));
-                WireDeclineTally::Count(WireDeclineSite::UploadConversion);
-                incomplete = true;
-                continue;
-            }
-            // Adoption covers the complete CPU shadow, but only the emitted regions are
-            // authoritative after a GPU write. Uploading the whole run here overwrites
-            // untouched texels of a prior clear/blit/mipmap with stale client bytes.
             const SizeT levelTexels = static_cast<SizeT>(texelSize.x()) * texelSize.y() * std::max(texelSize.z(), 1);
-            const Bool combined =
-                (resource.aspect & VK_IMAGE_ASPECT_DEPTH_BIT) && (resource.aspect & VK_IMAGE_ASPECT_STENCIL_BIT);
-            if (vkuFormatIsCompressed(resource.format) || !levelTexels || item.byteSize % levelTexels != 0 ||
-                item.byteSize / levelTexels == 0) {
-                MGL_WIRE_DECLINE_AT(UploadTexelArithmetic,
-                                    "texture {slot=%u, gen=%u} level %u: compressed, or its byte size is not a "
-                                    "whole number of texels",
-                                    handle.Slot, handle.Gen, static_cast<Uint32>(level));
+            if (vkuFormatIsCompressed(resource.format) || !levelTexels || byteSize % levelTexels != 0) {
+                MGL_WIRE_DECLINE_AT(UploadTexelArithmetic, "invalid uncompressed texture level layout");
                 incomplete = true;
                 continue;
             }
-            const SizeT texelBytes = combined ? 4u : item.byteSize / levelTexels;
+            const SizeT sourceTexelBytes = byteSize / levelTexels;
+            const Uint32 baseLayer = ResolveUploadArrayLayer(static_cast<TextureUploadTarget>(uploadTarget));
             const Bool arrayLayers = resource.viewType == VK_IMAGE_VIEW_TYPE_1D_ARRAY ||
                                      resource.viewType == VK_IMAGE_VIEW_TYPE_2D_ARRAY ||
                                      resource.viewType == VK_IMAGE_VIEW_TYPE_CUBE_ARRAY;
@@ -1458,29 +1439,47 @@ namespace MobileGL::MG_Backend::DirectVulkan {
                 WireUploadItem region{};
                 region.uploadTarget = uploadTarget;
                 region.level = level;
-                region.baseArrayLayer = item.baseArrayLayer + (arrayLayers ? offset.z() : 0);
+                region.baseArrayLayer = baseLayer + (arrayLayers ? offset.z() : 0);
                 region.texelSize = extent;
                 region.imageOffset = {offset.x(), offset.y(), arrayLayers ? 0 : offset.z()};
-                const SizeT regionTexels = static_cast<SizeT>(extent.x()) * extent.y() * extent.z();
-                region.owned.resize(regionTexels * (combined ? 5u : texelBytes));
-                const auto* source = static_cast<const Uint8*>(item.source);
-                for (Int z = 0; z < extent.z(); ++z) {
-                    for (Int y = 0; y < extent.y(); ++y) {
-                        const SizeT sourceTexel =
-                            (static_cast<SizeT>(offset.z() + z) * texelSize.y() + offset.y() + y) * texelSize.x() +
-                            offset.x();
-                        const SizeT destinationTexel = (static_cast<SizeT>(z) * extent.y() + y) * extent.x();
-                        std::memcpy(region.owned.data() + destinationTexel * texelBytes,
-                                    source + sourceTexel * texelBytes, extent.x() * texelBytes);
-                        if (combined) {
-                            std::memcpy(region.owned.data() + regionTexels * 4 + destinationTexel,
-                                        source + levelTexels * 4 + sourceTexel, extent.x());
-                        }
+                // Crop the source representation first. Expanding RGB or splitting depth and stencil
+                // on a whole stale mirror would charge the full mip for every small update.
+                const auto dims = [](const IntVec3& v) {
+                    return std::array<SizeT, 3>{SizeT(v.x()), SizeT(v.y()), SizeT(v.z())};
+                };
+                const bool whole = offset.x() == 0 && offset.y() == 0 && offset.z() == 0 && extent == texelSize;
+                Vector<Uint8> tight;
+                const void* input = bytes;
+                SizeT inputBytes = byteSize;
+                if (!whole) {
+                    if (!PackTextureUploadRegion(bytes, byteSize, dims(texelSize), dims(offset), dims(extent),
+                                                 sourceTexelBytes, tight)) {
+                        incomplete = true;
+                        return;
                     }
+                    input = tight.data();
+                    inputBytes = tight.size();
+                }
+                if (!ConvertWireLevelBytes(input, inputBytes, extent, resource.format, resource.aspect, internalFormat,
+                                           formatInfo, region.owned, region.source, region.byteSize)) {
+                    WireDeclineTally::Count(WireDeclineSite::UploadConversion);
+                    incomplete = true;
+                    return;
+                }
+                // A pass-through returns its input. Keep those bytes owned until the upload
+                // batch has acquired space: submitting older work can retire a staged level.
+                if (region.source == input) {
+                    if (!whole)
+                        region.owned = Move(tight);
+                    else
+                        region.owned.assign(bytes, bytes + inputBytes);
                 }
                 region.source = region.owned.data();
-                region.byteSize = region.owned.size();
-                stagingSize = (stagingSize + 15u) & ~VkDeviceSize{15u};
+                stagingSize = AlignTextureCopyOffset(stagingSize, copyAlignment);
+                if (region.byteSize > std::numeric_limits<VkDeviceSize>::max() - stagingSize) {
+                    incomplete = true;
+                    return;
+                }
                 region.offset = stagingSize;
                 stagingSize += static_cast<VkDeviceSize>(region.byteSize);
                 items.push_back(Move(region));
@@ -1542,7 +1541,7 @@ namespace MobileGL::MG_Backend::DirectVulkan {
         VkCommandBuffer commandBuffer = EnsureUploadBatchOpen();
         VkBuffer stagingBuffer = VK_NULL_HANDLE;
         VkDeviceSize stagingBase = 0;
-        Uint8* mapped = AcquireUploadStagingSpace(stagingSize, stagingBuffer, stagingBase);
+        Uint8* mapped = AcquireUploadStagingSpace(stagingSize, stagingBuffer, stagingBase, copyAlignment);
         for (const auto& item : items) {
             std::memcpy(mapped + item.offset, item.source, item.byteSize);
         }
@@ -2357,17 +2356,13 @@ namespace MobileGL::MG_Backend::DirectVulkan {
     }
 
     Uint8* VkTextureManager::AcquireUploadStagingSpace(VkDeviceSize size, VkBuffer& outBuffer,
-                                                       VkDeviceSize& outBaseOffset) {
-        // 16 covers every uncompressed texel size in use (1..16 bytes) and the
-        // bufferOffset multiple-of-4 rule; per-item offsets inside the span
-        // keep the pre-batching tight packing.
-        constexpr VkDeviceSize kUploadStagingAlignment = 16;
+                                                       VkDeviceSize& outBaseOffset, VkDeviceSize alignment) {
         constexpr VkDeviceSize kUploadStagingBlockSize = 1u * 1024u * 1024u;
         UploadStagingBlock* current = m_uploadBatchBlocks.empty() ? nullptr : &m_uploadBatchBlocks.back();
         VkDeviceSize alignedCursor = 0;
         if (current != nullptr) {
-            alignedCursor = (current->cursor + (kUploadStagingAlignment - 1)) & ~(kUploadStagingAlignment - 1);
-            if (alignedCursor + size > current->capacity) {
+            alignedCursor = AlignTextureCopyOffset(current->cursor, alignment);
+            if (alignedCursor > current->capacity || size > current->capacity - alignedCursor) {
                 current = nullptr;
             }
         }
