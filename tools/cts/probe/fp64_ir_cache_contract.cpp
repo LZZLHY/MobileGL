@@ -15,6 +15,8 @@
 #include "MG_Util/ShaderTranspiler/CompileEnv.h"
 #include "MG_Util/Async/ShaderCompilePool.h"
 #include <cstring>
+#include <thread>
+#include <atomic>
 #include <iostream>
 #include <stdexcept>
 #include <fstream>
@@ -250,8 +252,25 @@ void main(){double d=double(a)-double(b);selected=vec4(float(d));}
         Check("current-snapshot-keeps-old-spv", !cold->GetLinkStatus() && cold->GetPreservedExecutable() &&
                                                     cold->GetPreservedExecutable()->GetSpirvStatus() &&
                                                     cold->GetPreservedExecutable()->GetLinkStatus());
+        // Two contexts can bind and unbind the same program independently. The anchor binding
+        // keeps the failed-link snapshot alive until both contexts have finished.
+        std::atomic<int> ready{0};
+        auto switchBindings = [&] {
+            ++ready;
+            while (ready.load() != 2)
+                std::this_thread::yield();
+            for (int i = 0; i < 10000; ++i) {
+                cold->AddCurrentBinding();
+                cold->RemoveCurrentBinding();
+            }
+        };
+        std::thread first(switchBindings), second(switchBindings);
+        first.join();
+        second.join();
+        auto held = cold->GetPreservedExecutable();
         cold->RemoveCurrentBinding();
-        Check("last-current-retirement-releases-snapshot", !cold->GetPreservedExecutable());
+        Check("last-current-retirement-releases-snapshot",
+              (cacheControlOnly || (held && held->GetSpirvStatus())) && !cold->GetPreservedExecutable());
         if (!cacheControlOnly) {
             MG_Config::Features.AsyncShaderCompile = MG_Config::QuirkOverride::ForceOn;
             MG_Util::Async::ShaderCompilePool::Get().SetMaxConcurrency(1);

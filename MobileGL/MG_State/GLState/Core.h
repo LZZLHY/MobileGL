@@ -761,6 +761,9 @@ namespace MobileGL {
                 // The program this context has in use. Program STATE (the objects) belongs to
                 // the share group; which of them is current does not.
                 SharedPtr<ProgramObject> m_currentProgram;
+                // Keep the failed-link result alive until this context binds or resolves a replacement.
+                SharedPtr<ProgramObject> m_failedLinkExecutable;
+                const SharedPtr<ProgramObject>& ResolveCurrentExecutable();
                 RenderState m_renderState;
                 FramebufferState m_framebufferState;
                 RenderbufferState m_renderbufferState;

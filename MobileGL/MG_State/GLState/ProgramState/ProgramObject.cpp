@@ -120,7 +120,7 @@ namespace MobileGL::MG_State::GLState {
             // exactly what a link produces, so moving it IS the publish.
             m_artifacts = Move(pending->artifacts);
             // A successful relink replaces the last executable.
-            if (m_artifacts.linkStatus) m_preservedExecutable.reset();
+            if (m_artifacts.linkStatus) SetPreservedExecutable(nullptr);
             // The second bump. The first one happened at ENQUEUE so every backend memo read
             // "stale" for the whole pending window; this one invalidates anything a backend
             // may have cached DURING that window, when m_artifacts still held the previous
@@ -558,8 +558,23 @@ namespace MobileGL::MG_State::GLState {
         MGLOG_D("ProgramObject %u: Default fragment shader added.", m_externalIndex);
     }
 
+    void ProgramObject::RemoveCurrentBinding() {
+        const auto previous = m_currentBindingCount.fetch_sub(1, std::memory_order_acq_rel);
+        MOBILEGL_ASSERT(previous > 0, "current program binding underflow");
+        if (previous != 1) return;
+        SharedPtr<ProgramObject> retired;
+        const std::lock_guard<std::mutex> lock(m_preservedMutex);
+        // A different context may have bound the program again before this retirement took the lock.
+        if (m_currentBindingCount.load(std::memory_order_acquire) == 0) retired.swap(m_preservedExecutable);
+    }
+
+    void ProgramObject::SetPreservedExecutable(SharedPtr<ProgramObject> next) const {
+        const std::lock_guard<std::mutex> lock(m_preservedMutex);
+        if (!next || m_currentBindingCount.load(std::memory_order_acquire) != 0) next.swap(m_preservedExecutable);
+    }
+
     void ProgramObject::PreserveCurrentExecutable() {
-        if (m_currentBindingCount == 0) return;
+        if (m_currentBindingCount.load(std::memory_order_acquire) == 0) return;
         // Finish outstanding work and capture accepted uniform writes before retiring the live artifacts.
         EnsureSpirvJoined();
         if (!m_artifacts.linkStatus || !m_spirv.spirvStatus) return;
@@ -580,7 +595,7 @@ namespace MobileGL::MG_State::GLState {
         previous->m_linkVersion = m_linkVersion;
         previous->m_executionOwnerLifetimeId = GetExecutionOwnerLifetimeId();
         // Snapshot owned artifacts only. A new backend lifetime invalidates descriptor and resource caches.
-        m_preservedExecutable = Move(previous);
+        SetPreservedExecutable(Move(previous));
     }
 
     void ProgramObject::Link(Bool addDefaultFSIfMissingForRenderingPipelineProgram) {

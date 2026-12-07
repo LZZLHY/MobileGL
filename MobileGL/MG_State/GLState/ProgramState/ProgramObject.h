@@ -8,6 +8,8 @@
 
 #pragma once
 #include <Includes.h>
+#include <atomic>
+#include <mutex>
 #include "ShaderObject.h"
 #include "ProgramArtifacts.h"
 
@@ -924,12 +926,12 @@ namespace MobileGL::MG_State::GLState {
         Bool GetDeleteStatus() const { return m_deleteStatus; }
         Bool GetLinkStatus() const { return Artifacts().linkStatus; }
         // GL context bindings own this count. A failed relink can outlive the shader object name.
-        void AddCurrentBinding() { ++m_currentBindingCount; }
-        void RemoveCurrentBinding() {
-            MOBILEGL_ASSERT(m_currentBindingCount > 0, "current program binding underflow");
-            if (m_currentBindingCount > 0 && --m_currentBindingCount == 0) m_preservedExecutable.reset();
+        void AddCurrentBinding() { m_currentBindingCount.fetch_add(1, std::memory_order_relaxed); }
+        void RemoveCurrentBinding();
+        SharedPtr<ProgramObject> GetPreservedExecutable() const {
+            const std::lock_guard<std::mutex> lock(m_preservedMutex);
+            return m_preservedExecutable;
         }
-        const SharedPtr<ProgramObject>& GetPreservedExecutable() const { return m_preservedExecutable; }
         // A preserved executable has a distinct backend lifetime but shares its transform-feedback owner.
         Uint64 GetExecutionOwnerLifetimeId() const {
             return m_executionOwnerLifetimeId ? m_executionOwnerLifetimeId : m_lifetimeId;
@@ -1473,7 +1475,9 @@ namespace MobileGL::MG_State::GLState {
         GLenum m_requestedXfbBufferMode = GL_INTERLEAVED_ATTRIBS;
 
         Bool m_deleteStatus = false;
-        SizeT m_currentBindingCount = 0;
+        std::atomic<SizeT> m_currentBindingCount{0};
+        mutable std::mutex m_preservedMutex;
+        void SetPreservedExecutable(SharedPtr<ProgramObject> next) const;
         // A failed relink keeps the prior executable alive only while the program is current.
         mutable SharedPtr<ProgramObject> m_preservedExecutable;
         Uint64 m_executionOwnerLifetimeId = 0;

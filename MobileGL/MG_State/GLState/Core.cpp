@@ -481,6 +481,7 @@ namespace MobileGL::MG_State {
             // A deletion flagged while the program was current takes effect the moment it
             // stops being current.
             if (previous != m_currentProgram) {
+                m_failedLinkExecutable.reset();
                 if (previous) previous->RemoveCurrentBinding();
                 if (m_currentProgram) m_currentProgram->AddCurrentBinding();
             }
@@ -705,6 +706,16 @@ namespace MobileGL::MG_State {
             pipeline.SetMirroredUniformVersions(versions);
         }
 
+        const SharedPtr<ProgramObject>& GLContext::ResolveCurrentExecutable() {
+            if (!m_currentProgram->GetLinkStatus()) {
+                m_failedLinkExecutable = m_currentProgram->GetPreservedExecutable();
+                if (m_failedLinkExecutable) return m_failedLinkExecutable;
+            } else if (m_failedLinkExecutable) {
+                m_failedLinkExecutable.reset();
+            }
+            return m_currentProgram;
+        }
+
         const SharedPtr<ProgramObject>& GLContext::GetProgramForDraw() {
             static const SharedPtr<ProgramObject> nullProgram = nullptr;
             const auto& currentProgram = GetCurrentProgram();
@@ -724,10 +735,7 @@ namespace MobileGL::MG_State {
                 // gate through GetGeneratedSpirv() deeper inside the same draw, and memoizes
                 // under a version the publish has already superseded.
                 currentProgram->JoinLinkAndSpirv();
-                // Drawing keeps the installed executable across a failed relink.
-                if (!currentProgram->GetLinkStatus() && currentProgram->GetPreservedExecutable())
-                    return currentProgram->GetPreservedExecutable();
-                return currentProgram;
+                return ResolveCurrentExecutable();
             }
             if (m_boundProgramPipeline == 0) return nullProgram;
             const auto& pipeline = GetBoundProgramPipeline();
@@ -871,10 +879,7 @@ namespace MobileGL::MG_State {
                 // Same join contract as GetProgramForDraw's glUseProgram half - see the note
                 // there. A dispatch reads the same non-artifact versions a draw does.
                 currentProgram->JoinLinkAndSpirv();
-                // Dispatch uses the same installed executable as drawing.
-                if (!currentProgram->GetLinkStatus() && currentProgram->GetPreservedExecutable())
-                    return currentProgram->GetPreservedExecutable();
-                return currentProgram;
+                return ResolveCurrentExecutable();
             }
             if (m_boundProgramPipeline == 0) return nullProgram;
             const auto& pipeline = GetBoundProgramPipeline();
