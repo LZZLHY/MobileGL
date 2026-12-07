@@ -217,7 +217,7 @@ TEST_F(BufferTest, AcquireMemoryRangeWithoutExplicit) {
     bufObj->UploadData(ptr, 0);
     const Uint64 baseSerial = bufObj->GetChangeSerial();
 
-    Range1D mapRange{.start = sizeof(Int), .end = sizeof(Int) * 4};
+    Range1D mapRange{sizeof(Int), sizeof(Int) * 4};
     Int* mappedPtr = static_cast<Int*>(bufObj->AcquireMemoryRange(mapRange, BufferMappingAccessBit::Write));
     mappedPtr[0] = 200;
     mappedPtr[1] = 300;
@@ -245,7 +245,7 @@ TEST_F(BufferTest, AcquireMemoryRangeWithExplicit) {
 
     const Uint64 baseSerial = bufObj->GetChangeSerial();
 
-    Range1D mapRange{.start = sizeof(Int), .end = sizeof(Int) * 4};
+    Range1D mapRange{sizeof(Int), sizeof(Int) * 4};
     Int* mappedPtr = static_cast<Int*>(
         bufObj->AcquireMemoryRange(mapRange, BufferMappingAccessBit::Write | BufferMappingAccessBit::FlushExplicit));
 
@@ -319,7 +319,7 @@ TEST_F(BufferTest, MappedPointersHonorTheAdvertisedMapBufferAlignment) {
     bufObj->ReleaseMemory();
 
     // glMapBufferRange, read-only: shadow base + offset, so the phase falls out for free.
-    const Range1D mapRange{.start = offset, .end = bufferSize};
+    const Range1D mapRange{offset, bufferSize};
     void* rangeRead = bufObj->AcquireMemoryRange(mapRange, BufferMappingAccessBit::Read);
     ASSERT_NE(rangeRead, nullptr);
     EXPECT_EQ((addressOf(rangeRead) - offset) % alignment, 0u)
@@ -364,7 +364,7 @@ TEST_F(BufferTest, ExplicitFlushOfARangeMapFollowsTheAlignmentBias) {
     Vector<Uint8> initData(bufferSize, 0);
     bufObj->UploadData(DataPtr{.data = initData.data(), .size = bufferSize}, 0);
 
-    const Range1D mapRange{.start = offset, .end = bufferSize};
+    const Range1D mapRange{offset, bufferSize};
     Uint8* mapped = static_cast<Uint8*>(
         bufObj->AcquireMemoryRange(mapRange, BufferMappingAccessBit::Write | BufferMappingAccessBit::FlushExplicit));
     ASSERT_NE(mapped, nullptr);
