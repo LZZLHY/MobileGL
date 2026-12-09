@@ -2989,12 +2989,12 @@ TEST_F(BufferTest, AWriteMapThatDiscardsWhatItMapsDoesNotReconcileAnAdoptedStore
     g_zeroCopyMock = nullptr;
 }
 
-// Adoption releases the CPU shadow, and a persistent map that did not itself adopt
-// (FLUSH_EXPLICIT is excluded from adoption) handed the application a pointer into that
-// shadow which GL keeps valid while the buffer is drawn with - which is exactly when a
-// storage binding asks for residency. So a mapped buffer keeps the shadow model.
+// When the first persistent-map request is declined, the application receives a pointer
+// into the CPU shadow. A later storage binding must keep that pointer valid even after
+// the backend can offer resident storage again.
 TEST_F(BufferTest, AStorageBindingDoesNotAdoptTheStoreWhileTheApplicationHoldsAMapping) {
     ZeroCopyMockBackend mock;
+    mock.provideMap = false;
     g_zeroCopyMock = &mock;
     ScopedBackendOps scopedOps(&kZeroCopyMockOps);
 
@@ -3020,6 +3020,7 @@ TEST_F(BufferTest, AStorageBindingDoesNotAdoptTheStoreWhileTheApplicationHoldsAM
     ASSERT_NE(mapped, nullptr);
     ASSERT_EQ(static_cast<const void*>(mapped), static_cast<const void*>(shadowBase + range.start));
 
+    mock.provideMap = true;
     EXPECT_FALSE(bufferObject->EnsureGpuResidentStorage());
     EXPECT_FALSE(bufferObject->IsBackendPersistentMapped());
     EXPECT_EQ(mock.acquireMapCalls, 0);
