@@ -181,7 +181,8 @@ namespace MobileGL::MG_Backend::DirectVulkan {
 
     void SwapchainObject::Create(VkDevice device, VkPhysicalDevice physicalDevice, VkSurfaceKHR surface,
                                  Uint32 graphicsQueueFamily, Uint32 presentQueueFamily, Uint32 minImageCountHint,
-                                 Uint32 extraImageCount, VkExtent2D desiredExtent, Optional<Int> swapInterval) {
+                                 Uint32 extraImageCount, VkExtent2D desiredExtent, Optional<Int> swapInterval,
+                                 const SwapchainGeometry* previous) {
         const auto swapchainCapabilities = GetSwapchainCapabilities(physicalDevice, surface);
         if (!swapchainCapabilities.IsComplete()) throw RuntimeError("Incomplete Vulkan swapchain capabilities");
 
@@ -221,7 +222,8 @@ namespace MobileGL::MG_Backend::DirectVulkan {
         createInfo.minImageCount = targetImageCount;
         createInfo.imageFormat = pickedSurfaceFormat.format;
         createInfo.imageColorSpace = pickedSurfaceFormat.colorSpace;
-        const auto geometry = ChooseSwapchainGeometry(swapchainCaps, desiredExtent, false);
+        const auto geometry =
+            ChooseSwapchainGeometry(swapchainCaps, desiredExtent, false, kPlatformExtentSource, previous);
         const VkExtent2D defaultFramebufferExtent = geometry.surfaceExtent;
         createInfo.imageExtent = geometry.imageExtent;
 
@@ -275,6 +277,13 @@ namespace MobileGL::MG_Backend::DirectVulkan {
         m_preTransform = createInfo.preTransform;
 
         VK_VERIFY(vkCreateSwapchainKHR(device, &createInfo, nullptr, &m_swapchain));
+#if defined(VK_USE_PLATFORM_OHOS)
+        MGLOG_I("WSI geometry: surface=%ux%u image=%ux%u current=0x%x pre=0x%x reported=%ux%u request=%ux%u",
+                m_surfaceExtent.width, m_surfaceExtent.height, m_extent.width, m_extent.height,
+                static_cast<Uint32>(swapchainCaps.currentTransform), static_cast<Uint32>(m_preTransform),
+                swapchainCaps.currentExtent.width, swapchainCaps.currentExtent.height, desiredExtent.width,
+                desiredExtent.height);
+#endif
 
         Uint32 imageCount = 0;
         VK_VERIFY(vkGetSwapchainImagesKHR(device, m_swapchain, &imageCount, nullptr));

@@ -394,13 +394,18 @@ namespace MobileGL::MG_Backend::DirectVulkan {
         DestroyDeferredDepthMipmapCleanup();
         m_deferredDepthMipmapCleanup.assign(m_frameContext.GetFrameCount(), {});
 
-        const VkExtent2D previousExtent = m_swapchainObject.GetSurfaceExtent();
+        // Only the chain being replaced on this window can supply a pre-rotated buffer echo.
+        // Parking, a new target and an initial creation must not inherit another surface's size.
+        const bool replacingWindow = m_presentsToAppWindow && m_swapchainObject.GetHandle() != VK_NULL_HANDLE;
+        const SwapchainGeometry previous{m_swapchainObject.GetSurfaceExtent(), m_swapchainObject.GetExtent(),
+                                         m_swapchainObject.GetPreTransform()};
         ShutdownSwapchain();
 
         // The new swapchain publishes its extent (SwapchainObject::Create), which is how a client
         // sizing its viewport from eglQuerySurface learns that the window moved.
-        CreateSwapchain();
+        CreateSwapchain(replacingWindow ? &previous : nullptr);
         const VkExtent2D extent = m_swapchainObject.GetSurfaceExtent();
+        const VkExtent2D previousExtent = previous.surfaceExtent;
         if (extent.width != previousExtent.width || extent.height != previousExtent.height) {
             MGLOG_I("DirectVulkan: swapchain rebuilt at %ux%u (was %ux%u); the new extent is published", extent.width,
                     extent.height, previousExtent.width, previousExtent.height);

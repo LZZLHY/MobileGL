@@ -38,19 +38,23 @@ namespace MobileGL::MG_Backend::DirectVulkan {
 
     inline SwapchainGeometry ChooseSwapchainGeometry(const VkSurfaceCapabilitiesKHR& caps, VkExtent2D requested,
                                                      bool preferIdentity,
-                                                     SurfaceExtentSource extentSource = kPlatformExtentSource) {
+                                                     SurfaceExtentSource extentSource = kPlatformExtentSource,
+                                                     const SwapchainGeometry* previous = nullptr) {
         const bool driverDefined = caps.currentExtent.width == UINT32_MAX || caps.currentExtent.height == UINT32_MAX;
         VkExtent2D surface = caps.currentExtent;
-        // With pre-rotation the quarter-turn buffer is the transpose of the GL logical surface.
-        // OHOS reports that allocated buffer back through currentExtent; accepting the echo would
-        // transpose the logical size forever. A real resize changes the echo away from this pair.
+        // A window can omit its EGL dimensions. On a same-target rebuild only the live chain
+        // identifies the buffer OHOS is echoing. An initial request can be stale after a resize.
         const bool transposedEcho = extentSource == SurfaceExtentSource::AllocatedBuffer && !preferIdentity &&
                                     !driverDefined && IsQuarterTurnSurfaceTransform(caps.currentTransform) &&
-                                    surface.width == requested.height && surface.height == requested.width &&
-                                    surface.width != surface.height;
+                                    surface.width != surface.height &&
+                                    (previous ? IsQuarterTurnSurfaceTransform(previous->preTransform) &&
+                                                    surface.width == previous->imageExtent.width &&
+                                                    surface.height == previous->imageExtent.height
+                                              : surface.width == requested.height && surface.height == requested.width);
         if (driverDefined || transposedEcho) {
-            surface.width = std::clamp(requested.width, caps.minImageExtent.width, caps.maxImageExtent.width);
-            surface.height = std::clamp(requested.height, caps.minImageExtent.height, caps.maxImageExtent.height);
+            const auto logical = transposedEcho && previous ? previous->surfaceExtent : requested;
+            surface.width = std::clamp(logical.width, caps.minImageExtent.width, caps.maxImageExtent.width);
+            surface.height = std::clamp(logical.height, caps.minImageExtent.height, caps.maxImageExtent.height);
         }
         const auto transform = preferIdentity && (caps.supportedTransforms & VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR)
                                    ? VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR

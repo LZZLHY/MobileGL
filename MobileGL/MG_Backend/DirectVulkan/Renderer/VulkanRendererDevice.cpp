@@ -2052,7 +2052,7 @@ namespace MobileGL::MG_Backend::DirectVulkan {
         }
     }
 
-    void VulkanRenderer::CreateSwapchain() {
+    void VulkanRenderer::CreateSwapchain(const SwapchainGeometry* previous) {
         const VkExtent2D desiredExtent = {
             std::max<Uint32>(m_config.SurfaceWidth, 1),
             std::max<Uint32>(m_config.SurfaceHeight, 1),
@@ -2061,7 +2061,7 @@ namespace MobileGL::MG_Backend::DirectVulkan {
                                  static_cast<Uint32>(m_physicalDevice.queueFamilies.graphicsFamily),
                                  static_cast<Uint32>(m_physicalDevice.queueFamilies.presentFamily),
                                  m_config.MaxFramesInFlight, MG_Config::Features.MagmaExtraSwapchainImages,
-                                 desiredExtent, m_config.SwapInterval);
+                                 desiredExtent, m_config.SwapInterval, previous);
         if (m_config.SwapInterval && m_config.SwapInterval != m_swapchainSwapInterval) {
             MGLOG_D("DirectVulkan: swap interval %d -> %s", *m_config.SwapInterval,
                     SwapchainObject::GetPresentModeName(m_swapchainObject.GetPresentMode()));

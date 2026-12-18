@@ -1709,7 +1709,7 @@ namespace MobileGL::MG_Backend::DirectVulkan {
         void CreateLogicalDeviceAndQueues();
         void CreateAllocator();
         void DestroyAllocator();
-        void CreateSwapchain();
+        void CreateSwapchain(const SwapchainGeometry* previous = nullptr);
         void CreateCommandPool();
 
         // Whether THIS draw's primitive stream restarts, and therefore what
