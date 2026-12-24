@@ -182,7 +182,7 @@ namespace MobileGL::MG_Backend::DirectVulkan {
     void SwapchainObject::Create(VkDevice device, VkPhysicalDevice physicalDevice, VkSurfaceKHR surface,
                                  Uint32 graphicsQueueFamily, Uint32 presentQueueFamily, Uint32 minImageCountHint,
                                  Uint32 extraImageCount, VkExtent2D desiredExtent, Optional<Int> swapInterval,
-                                 const SwapchainGeometry* previous) {
+                                 const SwapchainGeometry* previous, Uint64 windowGeneration) {
         const auto swapchainCapabilities = GetSwapchainCapabilities(physicalDevice, surface);
         if (!swapchainCapabilities.IsComplete()) throw RuntimeError("Incomplete Vulkan swapchain capabilities");
 
@@ -222,8 +222,13 @@ namespace MobileGL::MG_Backend::DirectVulkan {
         createInfo.minImageCount = targetImageCount;
         createInfo.imageFormat = pickedSurfaceFormat.format;
         createInfo.imageColorSpace = pickedSurfaceFormat.colorSpace;
-        const auto geometry =
-            ChooseSwapchainGeometry(swapchainCaps, desiredExtent, false, kPlatformExtentSource, previous);
+        SwapchainGeometry geometry{};
+        if (windowGeneration) {
+            if (!ChooseManagedGeometry(swapchainCaps, desiredExtent, geometry))
+                throw RuntimeError("The requested window target is outside the current surface capabilities");
+        } else {
+            geometry = ChooseSwapchainGeometry(swapchainCaps, desiredExtent, false, kPlatformExtentSource, previous);
+        }
         const VkExtent2D defaultFramebufferExtent = geometry.surfaceExtent;
         createInfo.imageExtent = geometry.imageExtent;
 
@@ -277,6 +282,7 @@ namespace MobileGL::MG_Backend::DirectVulkan {
         m_preTransform = createInfo.preTransform;
 
         VK_VERIFY(vkCreateSwapchainKHR(device, &createInfo, nullptr, &m_swapchain));
+        m_windowGeneration = windowGeneration;
 #if defined(VK_USE_PLATFORM_OHOS)
         MGLOG_I("WSI geometry: surface=%ux%u image=%ux%u current=0x%x pre=0x%x reported=%ux%u request=%ux%u",
                 m_surfaceExtent.width, m_surfaceExtent.height, m_extent.width, m_extent.height,
@@ -493,6 +499,7 @@ namespace MobileGL::MG_Backend::DirectVulkan {
         m_imageContentDefined.clear();
         m_depthStencilContentDefined.clear();
         m_ages.Reset(0);
+        m_windowGeneration = 0;
         m_preTransform = VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR;
     }
 

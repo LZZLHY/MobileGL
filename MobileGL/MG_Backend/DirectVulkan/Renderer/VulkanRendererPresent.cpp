@@ -8,6 +8,7 @@
 
 #include "VulkanRendererInternal.h"
 #include "SwapchainGeometry.h"
+#include <MG_Util/OhosWindowTarget.h>
 #if defined(VK_USE_PLATFORM_OHOS)
 #include <native_image/native_image.h>
 #include <native_window/external_window.h>
@@ -367,6 +368,12 @@ namespace MobileGL::MG_Backend::DirectVulkan {
     Bool VulkanRenderer::RecreateSwapchain() {
         // No surface target is active (its surface was released): nothing to build on.
         if (m_surface == VK_NULL_HANDLE) return false;
+#if defined(VK_USE_PLATFORM_OHOS)
+        const auto native = m_presentsToAppWindow ? reinterpret_cast<void*>(m_window) : nullptr;
+        const auto target = MG_Util::ReadOhosWindow(native);
+        MG_Util::OhosWindowChange change(native, target.generation);
+        if (m_swapchainObject.GetWindowGeneration() && !target.Ready()) return false;
+#endif
         // Handle cases like minimize on Windows, where swapchain could return a 0x0 extent
         const auto swapchainCapabilities =
             SwapchainObject::GetSwapchainCapabilities(m_physicalDevice.handle, m_surface);
@@ -375,6 +382,13 @@ namespace MobileGL::MG_Backend::DirectVulkan {
             return false;
         }
 
+#if defined(VK_USE_PLATFORM_OHOS)
+        if (target.generation) {
+            SwapchainGeometry expected{};
+            if (!ChooseManagedGeometry(swapchainCapabilities.capabilities, {target.width, target.height}, expected))
+                return false;
+        }
+#endif
         vkDeviceWaitIdle(m_device);
         OnSubmitsCompletedUpTo(m_submitCounter);
         // The old swapchain will be destroyed below, including recordings that
@@ -460,6 +474,19 @@ namespace MobileGL::MG_Backend::DirectVulkan {
         }
         // A variable extent follows the requested size, but a changed orientation still requires a rebuild.
         const auto transform = m_swapchainObject.GetPreTransform();
+#if defined(VK_USE_PLATFORM_OHOS)
+        if (m_presentsToAppWindow) {
+            const auto target = MG_Util::ReadOhosWindow(reinterpret_cast<void*>(m_window));
+            if (target.generation || m_swapchainObject.GetWindowGeneration()) {
+                SwapchainGeometry expected{};
+                if (!target.Ready() || !ChooseManagedGeometry(surfaceCaps, {target.width, target.height}, expected))
+                    return true;
+                const SwapchainGeometry built{m_swapchainObject.GetSurfaceExtent(), m_swapchainObject.GetExtent(),
+                                              transform};
+                return !MatchesManagedGeometry(built, expected);
+            }
+        }
+#endif
         return SwapchainSurfaceChanged(surfaceCaps, m_swapchainObject.GetSurfaceExtent(), transform, transform);
     }
 

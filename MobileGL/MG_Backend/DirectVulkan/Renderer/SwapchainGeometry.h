@@ -36,6 +36,39 @@ namespace MobileGL::MG_Backend::DirectVulkan {
     constexpr auto kPlatformExtentSource = SurfaceExtentSource::Window;
 #endif
 
+    // Only a managed window supplies a current logical extent. Discard the prior orientation
+    // on a true resize. Allocation limits always apply to image space, including quarter turns.
+    inline bool ChooseManagedGeometry(const VkSurfaceCapabilitiesKHR& caps, VkExtent2D logical,
+                                      SwapchainGeometry& result) {
+        const auto transform = caps.currentTransform;
+        if (!logical.width || !logical.height || !caps.currentExtent.width || !caps.currentExtent.height ||
+            !(caps.supportedTransforms & transform))
+            return false;
+        switch (transform) {
+        case VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR:
+        case VK_SURFACE_TRANSFORM_ROTATE_90_BIT_KHR:
+        case VK_SURFACE_TRANSFORM_ROTATE_180_BIT_KHR:
+        case VK_SURFACE_TRANSFORM_ROTATE_270_BIT_KHR:
+            break;
+        default:
+            return false;
+        }
+        auto image = logical;
+        if (IsQuarterTurnSurfaceTransform(transform)) std::swap(image.width, image.height);
+        if (image.width < caps.minImageExtent.width || image.width > caps.maxImageExtent.width ||
+            image.height < caps.minImageExtent.height || image.height > caps.maxImageExtent.height)
+            return false;
+        result = {logical, image, transform};
+        return true;
+    }
+
+    inline bool MatchesManagedGeometry(const SwapchainGeometry& built, const SwapchainGeometry& expected) {
+        return built.surfaceExtent.width == expected.surfaceExtent.width &&
+               built.surfaceExtent.height == expected.surfaceExtent.height &&
+               built.imageExtent.width == expected.imageExtent.width &&
+               built.imageExtent.height == expected.imageExtent.height && built.preTransform == expected.preTransform;
+    }
+
     inline SwapchainGeometry ChooseSwapchainGeometry(const VkSurfaceCapabilitiesKHR& caps, VkExtent2D requested,
                                                      bool preferIdentity,
                                                      SurfaceExtentSource extentSource = kPlatformExtentSource,

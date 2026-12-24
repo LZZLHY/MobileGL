@@ -7,6 +7,7 @@
 // End of Source File Header
 
 #include <Includes.h>
+#include <MG_Util/OhosWindowTarget.h>
 #include "../EGLImpl.h"
 
 #include <vector>
@@ -26,6 +27,12 @@ namespace {
         return widened;
     }
 } // namespace
+
+#if defined(__OHOS__)
+MOBILEGL_API int mobileglBindWindowTargetV1(const MobileGL::MG_Util::OhosWindowApi* api) {
+    return MobileGL::MG_Util::BindOhosWindowApi(api) ? 1 : 0;
+}
+#endif
 
 MOBILEGL_API std::uint64_t mobileglGetPresentedSequenceV1(void) {
     return MobileGL::MG_Impl::EGLImpl::PresentedSequence();

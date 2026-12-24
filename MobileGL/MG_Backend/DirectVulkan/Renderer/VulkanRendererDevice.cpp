@@ -7,6 +7,7 @@
 // End of Source File Header
 
 #include "VulkanRendererInternal.h"
+#include <MG_Util/OhosWindowTarget.h>
 #if defined(VK_USE_PLATFORM_OHOS)
 #include <native_image/native_image.h>
 #include <native_window/external_window.h>
@@ -2053,15 +2054,27 @@ namespace MobileGL::MG_Backend::DirectVulkan {
     }
 
     void VulkanRenderer::CreateSwapchain(const SwapchainGeometry* previous) {
-        const VkExtent2D desiredExtent = {
+        VkExtent2D desiredExtent = {
             std::max<Uint32>(m_config.SurfaceWidth, 1),
             std::max<Uint32>(m_config.SurfaceHeight, 1),
         };
+        Uint64 generation = 0;
+#if defined(VK_USE_PLATFORM_OHOS)
+        // A parked target can be reactivated on another thread. Ask for this window only.
+        if (m_presentsToAppWindow) {
+            const auto target = MG_Util::ReadOhosWindow(reinterpret_cast<void*>(m_window));
+            if (target.generation) {
+                if (!target.Ready()) throw RuntimeError("The window has no drawable area");
+                generation = target.generation;
+                desiredExtent = {target.width, target.height};
+            }
+        }
+#endif
         m_swapchainObject.Create(m_device, m_physicalDevice.handle, m_surface,
                                  static_cast<Uint32>(m_physicalDevice.queueFamilies.graphicsFamily),
                                  static_cast<Uint32>(m_physicalDevice.queueFamilies.presentFamily),
                                  m_config.MaxFramesInFlight, MG_Config::Features.MagmaExtraSwapchainImages,
-                                 desiredExtent, m_config.SwapInterval, previous);
+                                 desiredExtent, m_config.SwapInterval, previous, generation);
         if (m_config.SwapInterval && m_config.SwapInterval != m_swapchainSwapInterval) {
             MGLOG_D("DirectVulkan: swap interval %d -> %s", *m_config.SwapInterval,
                     SwapchainObject::GetPresentModeName(m_swapchainObject.GetPresentMode()));
