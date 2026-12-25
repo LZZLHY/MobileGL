@@ -30,7 +30,17 @@ namespace {
 
 #if defined(__OHOS__)
 MOBILEGL_API int mobileglBindWindowTargetV1(const MobileGL::MG_Util::OhosWindowApi* api) {
-    return MobileGL::MG_Util::BindOhosWindowApi(api) ? 1 : 0;
+    return api && api->size >= 2 * sizeof(std::uint32_t) && api->version == 1 &&
+                   MobileGL::MG_Util::BindOhosWindowApi(api)
+               ? 1
+               : 0;
+}
+
+MOBILEGL_API int mobileglBindWindowTargetV2(const MobileGL::MG_Util::OhosWindowApi* api) {
+    return api && api->size >= 2 * sizeof(std::uint32_t) && api->version == 2 &&
+                   MobileGL::MG_Util::BindOhosWindowApi(api)
+               ? 1
+               : 0;
 }
 #endif
 

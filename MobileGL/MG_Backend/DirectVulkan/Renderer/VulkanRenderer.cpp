@@ -343,7 +343,10 @@ namespace MobileGL::MG_Backend::DirectVulkan {
                     m_physicalDevice.properties.deviceName);
         }
 
-        RecreateSwapchain();
+        const VkResult initialChain = RecreateSwapchain();
+        if (initialChain != VK_SUCCESS && initialChain != VK_NOT_READY)
+            throw RuntimeError("DirectVulkan: initial swapchain preparation failed");
+        m_presentSuspended = initialChain == VK_NOT_READY;
 
         m_pipelineFactory = MakeUnique<PipelineFactory>(m_device, m_config);
         MOBILEGL_ASSERT(m_pipelineFactory != nullptr, "PipelineFactory creation failed.");
@@ -416,17 +419,23 @@ namespace MobileGL::MG_Backend::DirectVulkan {
         // window that is already minimized) legitimately yields no swapchain here; defer
         // the first acquire to Present in that case instead of acquiring from a null
         // swapchain handle.
-        if (m_swapchainObject.GetHandle() != VK_NULL_HANDLE) {
+        if (!m_presentSuspended && m_swapchainObject.GetHandle() != VK_NULL_HANDLE) {
             VkResult acquireResult =
                 m_frameContext.WaitAndAcquireNextImage(m_device, m_swapchainObject.GetHandle(), m_imageIndexAcquired);
             if (acquireResult == VK_ERROR_OUT_OF_DATE_KHR) {
                 // Nothing was acquired and no semaphore signal was armed, so
                 // rebuilding and re-acquiring on the same semaphore is safe.
                 MGLOG_D("Initialize, vkAcquireNextImageKHR got %d, recreating swapchain", acquireResult);
-                RecreateSwapchain();
-                acquireResult = m_frameContext.WaitAndAcquireNextImage(m_device, m_swapchainObject.GetHandle(),
-                                                                       m_imageIndexAcquired);
-            } else if (acquireResult == VK_SUBOPTIMAL_KHR) {
+                const VkResult rebuilt = RecreateSwapchain();
+                if (rebuilt == VK_NOT_READY) {
+                    m_presentSuspended = true;
+                } else {
+                    if (rebuilt != VK_SUCCESS) throw RuntimeError("DirectVulkan: initial swapchain recovery failed");
+                    acquireResult = m_frameContext.WaitAndAcquireNextImage(m_device, m_swapchainObject.GetHandle(),
+                                                                           m_imageIndexAcquired);
+                }
+            }
+            if (acquireResult == VK_SUBOPTIMAL_KHR) {
                 // The image is usable, and its acquire signal is already armed on
                 // imageAvailableSemaphore. Re-acquiring here would arm a second signal on a
                 // binary semaphore whose first one nobody has waited on yet; keep the image.
@@ -434,11 +443,10 @@ namespace MobileGL::MG_Backend::DirectVulkan {
                 m_swapchainResizeRequested = m_swapchainResizeRequested || SwapchainIsOutOfDate();
                 acquireResult = VK_SUCCESS;
             }
-            VK_VERIFY(acquireResult, "Initialize, WaitAndAcquireNextImage");
-            // The first acquired image is the one the opening frame renders into, so the
-            // default framebuffer addresses it from the start (see
-            // m_defaultFramebufferImageIndex).
-            m_defaultFramebufferImageIndex = m_imageIndexAcquired;
+            if (!m_presentSuspended) {
+                if (acquireResult != VK_SUCCESS) throw RuntimeError("DirectVulkan: initial image acquisition failed");
+                m_defaultFramebufferImageIndex = m_imageIndexAcquired;
+            }
         } else {
             MGLOG_W("DirectVulkan: no swapchain at initialization (zero-area window); deferring first acquire");
         }

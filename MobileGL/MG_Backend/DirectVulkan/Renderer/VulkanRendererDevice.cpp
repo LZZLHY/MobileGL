@@ -2053,23 +2053,25 @@ namespace MobileGL::MG_Backend::DirectVulkan {
         }
     }
 
-    void VulkanRenderer::CreateSwapchain(const SwapchainGeometry* previous) {
+    void VulkanRenderer::CreateSwapchain(const SwapchainGeometry* previous, const MG_Util::OhosWindowTarget* admitted) {
         VkExtent2D desiredExtent = {
             std::max<Uint32>(m_config.SurfaceWidth, 1),
             std::max<Uint32>(m_config.SurfaceHeight, 1),
         };
         Uint64 generation = 0;
+        // Rebuilds keep their admitted dimensions through retirement. A new surface
+        // has no prior swapchain and looks up its own window on the activating thread.
+        MG_Util::OhosWindowTarget target{};
+        if (admitted) target = *admitted;
 #if defined(VK_USE_PLATFORM_OHOS)
-        // A parked target can be reactivated on another thread. Ask for this window only.
-        if (m_presentsToAppWindow) {
-            const auto target = MG_Util::ReadOhosWindow(reinterpret_cast<void*>(m_window));
-            if (target.generation) {
-                if (!target.Ready()) throw RuntimeError("The window has no drawable area");
-                generation = target.generation;
-                desiredExtent = {target.width, target.height};
-            }
-        }
+        else if (m_presentsToAppWindow)
+            target = MG_Util::ReadOhosWindow(reinterpret_cast<void*>(m_window));
 #endif
+        if (target.generation) {
+            if (!target.Ready()) throw RuntimeError("The window has no drawable area");
+            generation = target.generation;
+            desiredExtent = {target.width, target.height};
+        }
         m_swapchainObject.Create(m_device, m_physicalDevice.handle, m_surface,
                                  static_cast<Uint32>(m_physicalDevice.queueFamilies.graphicsFamily),
                                  static_cast<Uint32>(m_physicalDevice.queueFamilies.presentFamily),

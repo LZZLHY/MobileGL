@@ -9,6 +9,7 @@
 #include <gtest/gtest.h>
 
 #include <MG_Backend/DirectVulkan/Renderer/SwapchainGeometry.h>
+#include <MG_Util/OhosWindowTarget.h>
 
 namespace MobileGL::MG_Backend::DirectVulkan {
     namespace {
@@ -23,6 +24,56 @@ namespace MobileGL::MG_Backend::DirectVulkan {
             caps.supportedTransforms = VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR | VK_SURFACE_TRANSFORM_ROTATE_90_BIT_KHR |
                                        VK_SURFACE_TRANSFORM_ROTATE_270_BIT_KHR;
             return caps;
+        }
+
+        TEST(SwapchainGeometry, RebuildRejectsLostOrReplacedWindow) {
+            using namespace MG_Util;
+            struct Owner {
+                OhosWindowTarget target{7, 800, 480};
+                unsigned starts = 0, ends = 0;
+                bool authorized = true;
+            };
+            static Owner owner;
+            owner = {};
+            static const OhosWindowApi api{sizeof(OhosWindowApi),
+                                           2,
+                                           [](void*, std::uint32_t* w, std::uint32_t* h) {
+                                               *w = owner.target.width;
+                                               *h = owner.target.height;
+                                               return owner.target.generation;
+                                           },
+                                           [](void*, std::uint64_t generation) -> std::uint64_t {
+                                               ++owner.starts;
+                                               return generation == owner.target.generation ? 9 : 0;
+                                           },
+                                           [](std::uint64_t ticket) {
+                                               EXPECT_EQ(ticket, 9u);
+                                               ++owner.ends;
+                                           },
+                                           [](std::uint64_t ticket) -> int { return owner.authorized && ticket == 9; }};
+            // The API is process-wide. Restore the test boundary even when an assertion stops this case.
+            struct Restore {
+                const OhosWindowApi* saved;
+                ~Restore() { g_ohosWindowApi.store(saved); }
+            } restore{g_ohosWindowApi.exchange(&api)};
+            const auto initial = ReadOhosWindow(&owner);
+            {
+                OhosWindowChange live(&owner, initial);
+                EXPECT_TRUE(live.Current());
+                owner.authorized = false;
+                EXPECT_FALSE(live.Current());
+                owner.authorized = true;
+                ++owner.target.generation;
+                EXPECT_FALSE(live.Current());
+            }
+            {
+                OhosWindowChange refused(&owner, initial);
+                EXPECT_FALSE(refused.Current());
+                OhosWindowChange parked(nullptr, {});
+                EXPECT_TRUE(parked.Current());
+            }
+            EXPECT_EQ(owner.starts, 2u);
+            EXPECT_EQ(owner.ends, 1u);
         }
 
         TEST(SwapchainGeometry, ManagedRotationUsesTheLiveLogicalTarget) {

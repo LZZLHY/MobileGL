@@ -21,6 +21,8 @@ namespace MobileGL::MG_Util {
         std::uint64_t (*target)(void*, std::uint32_t*, std::uint32_t*);
         std::uint64_t (*begin)(void*, std::uint64_t);
         void (*end)(std::uint64_t);
+        // Version two also catches a change of presentation ownership without a resize.
+        int (*current)(std::uint64_t) = nullptr;
     };
 
     struct OhosWindowTarget {
@@ -34,7 +36,9 @@ namespace MobileGL::MG_Util {
     inline std::atomic<const OhosWindowApi*> g_ohosWindowApi{nullptr};
 
     inline bool BindOhosWindowApi(const OhosWindowApi* api) {
-        if (!api || api->size < sizeof(OhosWindowApi) || api->version != 1 || !api->target || !api->begin || !api->end)
+        if (!api || api->size < offsetof(OhosWindowApi, current) || !api->target || !api->begin || !api->end)
+            return false;
+        if (api->version != 1 && (api->version != 2 || api->size < sizeof(OhosWindowApi) || !api->current))
             return false;
         const OhosWindowApi* empty = nullptr;
         return g_ohosWindowApi.compare_exchange_strong(empty, api) || empty == api;
@@ -51,10 +55,21 @@ namespace MobileGL::MG_Util {
     // suspended rebuild must still finish its own change without granting a frame.
     class OhosWindowChange {
     public:
-        OhosWindowChange(void* window, std::uint64_t generation) {
-            m_api = g_ohosWindowApi.load(std::memory_order_acquire);
-            if (m_api && window && generation) m_ticket = m_api->begin(window, generation);
+        OhosWindowChange(void* window, OhosWindowTarget target)
+            : m_api(g_ohosWindowApi.load(std::memory_order_acquire)), m_window(window), m_target(target) {
+            if (m_api && window && target.Ready()) m_ticket = m_api->begin(window, target.generation);
         }
+
+        // A target may change during a capability query or while the device drains.
+        // Never borrow the new generation for a rebuild admitted on the old one.
+        bool Current() const {
+            if (!m_target.generation) return true;
+            if (!m_ticket) return false;
+            const auto now = ReadOhosWindow(m_window);
+            return now.generation == m_target.generation && now.width == m_target.width &&
+                   now.height == m_target.height && (m_api->version == 1 || m_api->current(m_ticket));
+        }
+
         ~OhosWindowChange() {
             if (m_ticket) m_api->end(m_ticket);
         }
@@ -62,7 +77,9 @@ namespace MobileGL::MG_Util {
         OhosWindowChange& operator=(const OhosWindowChange&) = delete;
 
     private:
-        const OhosWindowApi* m_api = nullptr;
+        const OhosWindowApi* const m_api;
+        void* const m_window;
+        const OhosWindowTarget m_target;
         std::uint64_t m_ticket = 0;
     };
 } // namespace MobileGL::MG_Util

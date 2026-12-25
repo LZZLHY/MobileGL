@@ -53,31 +53,9 @@ namespace MobileGL::MG_Backend::DirectVulkan {
             // this frame's recording instead of submitting - a submit would wait on a
             // never-signaled acquire semaphore and reuse a still-signaled fence.
             presentedDrawableExtent = {};
-            if (!RecreateSwapchain()) {
-                auto& suspendedFrame = m_frameContext.GetCurrent();
-                if (VkRenderPassManager::GetActiveRenderPass()) {
-                    VkRenderPassManager::EndRenderPass(suspendedFrame.commandBuffer);
-                }
-                if (suspendedFrame.isCommandRecording) {
-                    m_frameContext.EndCommandRecording();
-                }
-                m_frameContext.AbandonPreCommandRecording();
-                suspendedFrame.isCommandRecording = false;
-                suspendedFrame.hasCommandBufferRecorded = false;
-                InvalidatePipelineMemo();
-#if MOBILEGL_BUILD_DISAGGREGATED
-                AbandonSharedImageReads();
-#endif
-                // The dropped recording is never submitted, so once the fence
-                // poll shows the pre-suspension submissions complete the frame
-                // transients (descriptor sets, transient arenas, deferred
-                // releases, conversion caches) can rewind; without this a
-                // minimized-window app accumulates them for the whole
-                // suspension.
-                TryDrainFrameTransients();
-                // The application counted this swap; no image did.
-                m_swapchainObject.OnFrameDropped();
-                MGLOG_D("Present skipped: no usable swapchain (zero-area window)");
+            if (const VkResult rebuilt = RecreateSwapchain(); rebuilt != VK_SUCCESS) {
+                if (rebuilt != VK_NOT_READY) return failure(rebuilt);
+                DropUnacquiredFrame();
                 return completed();
             }
             m_presentSuspended = false;
@@ -207,12 +185,12 @@ namespace MobileGL::MG_Backend::DirectVulkan {
         if (result == VK_ERROR_OUT_OF_DATE_KHR) {
             MGLOG_D("Present, vkQueuePresentKHR got %d, recreating swapchain", result);
             presentedDrawableExtent = {};
-            if (!RecreateSwapchain()) {
-                // Window went zero-area (minimize) with the swapchain out of date:
-                // stop submitting/acquiring until it has a size again.
+            if (const VkResult rebuilt = RecreateSwapchain(); rebuilt != VK_SUCCESS) {
+                if (rebuilt != VK_NOT_READY) return failure(rebuilt);
+                // The target is unavailable. Defer the next acquire until it is current.
                 m_presentSuspended = true;
                 m_swapchainResizeRequested = false;
-                MGLOG_D("Present, zero-area window with out-of-date swapchain; suspending presentation");
+                MGLOG_D("Present, target unavailable with out-of-date swapchain; suspending presentation");
                 return completed();
             }
             m_swapchainResizeRequested = false;
@@ -255,34 +233,15 @@ namespace MobileGL::MG_Backend::DirectVulkan {
                 m_swapchainObject.SetImageContentDefined(m_imageIndexAcquired, false);
         }
         m_swapchainObject.SetAllDepthStencilContentUndefined();
-        // The authoritative check, done here - after the frame is presented, before the next
-        // acquire. This is what makes a launcher-side resolution change take effect: shrinking
-        // the window's buffer (SurfaceHolder.setFixedSize) moves currentExtent, the swapchain
-        // follows, and the compositor scales the smaller image up to the view for free.
-        if (!m_swapchainResizeRequested && SwapchainIsOutOfDate()) {
-            m_swapchainResizeRequested = true;
-        }
-        // A new eglSwapInterval lands here too, between frames: this one is on screen and the
-        // next has recorded nothing. Only a different present mode is worth the rebuild (it
-        // drops every pipeline); otherwise the live swapchain already paces as asked.
-        if (m_config.SwapInterval != m_swapchainSwapInterval) {
-            if (SwapchainObject::ChooseSwapchainPresentMode(m_swapchainObject.GetSupportedPresentModes(),
-                                                            m_config.SwapInterval) !=
-                m_swapchainObject.GetPresentMode()) {
-                m_swapchainResizeRequested = true;
-            } else {
-                MGLOG_D("DirectVulkan: swap interval %d -> %s", *m_config.SwapInterval,
-                        SwapchainObject::GetPresentModeName(m_swapchainObject.GetPresentMode()));
-                m_swapchainSwapInterval = m_config.SwapInterval;
-            }
-        }
+        CheckSwapchainResize();
         if (m_swapchainResizeRequested) {
             MGLOG_D("Present, processing requested swapchain rebuild (resize or swap interval)");
             presentedDrawableExtent = {};
-            if (!RecreateSwapchain()) {
+            if (const VkResult rebuilt = RecreateSwapchain(); rebuilt != VK_SUCCESS) {
+                if (rebuilt != VK_NOT_READY) return failure(rebuilt);
                 m_presentSuspended = true;
                 m_swapchainResizeRequested = false;
-                MGLOG_D("Present, zero-area window on requested resize; suspending presentation");
+                MGLOG_D("Present, target unavailable on requested resize; suspending presentation");
                 return completed();
             }
             m_swapchainResizeRequested = false;
@@ -302,27 +261,29 @@ namespace MobileGL::MG_Backend::DirectVulkan {
         }
         // 4) Wait/reset/acquire for next frame.
         result = m_frameContext.WaitAndAcquireNextImage(m_device, m_swapchainObject.GetHandle(), m_imageIndexAcquired);
+        if (result == VK_ERROR_OUT_OF_DATE_KHR) {
+            // Nothing acquired, nothing signaled: safe to rebuild and re-acquire.
+            MGLOG_D("Present, vkAcquireNextImageKHR got %d, recreating swapchain", result);
+            presentedDrawableExtent = {};
+            if (const VkResult rebuilt = RecreateSwapchain(); rebuilt != VK_SUCCESS) {
+                if (rebuilt != VK_NOT_READY) return failure(rebuilt);
+                m_presentSuspended = true;
+                m_swapchainResizeRequested = false;
+                MGLOG_D("Present, target unavailable on next-frame acquire; suspending presentation");
+                return completed();
+            }
+            m_swapchainResizeRequested = false;
+            result =
+                m_frameContext.WaitAndAcquireNextImage(m_device, m_swapchainObject.GetHandle(), m_imageIndexAcquired);
+        }
         if (result == VK_SUBOPTIMAL_KHR) {
-            // An image WAS acquired and its signal is armed on this slot's
+            // An image was acquired and its signal is armed on this slot's
             // imageAvailableSemaphore, so the frame proceeds normally. Whether a rebuild is
             // actually needed is decided by the surface-capabilities comparison at the next
             // Present - suboptimal alone must not schedule one, or a driver that reports it
             // every frame would rebuild every frame.
             m_swapchainResizeRequested = m_swapchainResizeRequested || SwapchainIsOutOfDate();
             result = VK_SUCCESS;
-        } else if (result == VK_ERROR_OUT_OF_DATE_KHR) {
-            // Nothing acquired, nothing signaled: safe to rebuild and re-acquire.
-            MGLOG_D("Present, vkAcquireNextImageKHR got %d, recreating swapchain", result);
-            presentedDrawableExtent = {};
-            if (!RecreateSwapchain()) {
-                m_presentSuspended = true;
-                m_swapchainResizeRequested = false;
-                MGLOG_D("Present, zero-area window on next-frame acquire; suspending presentation");
-                return completed();
-            }
-            m_swapchainResizeRequested = false;
-            result =
-                m_frameContext.WaitAndAcquireNextImage(m_device, m_swapchainObject.GetHandle(), m_imageIndexAcquired);
         }
         NoteDeviceLoss(result, "vkAcquireNextImageKHR");
         if (result != VK_SUCCESS && LatchWireDeviceLoss("present-acquire")) return failure(VK_ERROR_DEVICE_LOST);
@@ -347,6 +308,55 @@ namespace MobileGL::MG_Backend::DirectVulkan {
         return completed();
     }
 
+    // A suspended target has no acquire signal. Retire only work that never reached a queue.
+    void VulkanRenderer::DropUnacquiredFrame() {
+        auto& suspendedFrame = m_frameContext.GetCurrent();
+        if (VkRenderPassManager::GetActiveRenderPass()) {
+            VkRenderPassManager::EndRenderPass(suspendedFrame.commandBuffer);
+        }
+        if (suspendedFrame.isCommandRecording) {
+            m_frameContext.EndCommandRecording();
+        }
+        m_frameContext.AbandonPreCommandRecording();
+        suspendedFrame.isCommandRecording = false;
+        suspendedFrame.hasCommandBufferRecorded = false;
+        InvalidatePipelineMemo();
+#if MOBILEGL_BUILD_DISAGGREGATED
+        AbandonSharedImageReads();
+#endif
+        // The dropped recording is never submitted, so once the fence
+        // poll shows the pre-suspension submissions complete the frame
+        // transients (descriptor sets, transient arenas, deferred
+        // releases, conversion caches) can rewind; without this a
+        // minimized-window app accumulates them for the whole
+        // suspension.
+        TryDrainFrameTransients();
+        // The application counted this swap; no image did.
+        m_swapchainObject.OnFrameDropped();
+        MGLOG_D("Present skipped: no drawable target");
+    }
+
+    void VulkanRenderer::CheckSwapchainResize() {
+        // Check the active target after presenting and before acquiring the next image.
+        if (!m_swapchainResizeRequested && SwapchainIsOutOfDate()) {
+            m_swapchainResizeRequested = true;
+        }
+        // A new eglSwapInterval lands here too, between frames: this one is on screen and the
+        // next has recorded nothing. Only a different present mode is worth the rebuild (it
+        // drops every pipeline); otherwise the live swapchain already paces as asked.
+        if (m_config.SwapInterval != m_swapchainSwapInterval) {
+            if (SwapchainObject::ChooseSwapchainPresentMode(m_swapchainObject.GetSupportedPresentModes(),
+                                                            m_config.SwapInterval) !=
+                m_swapchainObject.GetPresentMode()) {
+                m_swapchainResizeRequested = true;
+            } else {
+                MGLOG_D("DirectVulkan: swap interval %d -> %s", *m_config.SwapInterval,
+                        SwapchainObject::GetPresentModeName(m_swapchainObject.GetPresentMode()));
+                m_swapchainSwapInterval = m_config.SwapInterval;
+            }
+        }
+    }
+
     Int32 VulkanRenderer::CurrentDrawBufferAge() {
         if (m_surface == VK_NULL_HANDLE || m_swapchainObject.GetHandle() == VK_NULL_HANDLE || m_presentSuspended)
             return 0;
@@ -365,32 +375,42 @@ namespace MobileGL::MG_Backend::DirectVulkan {
         m_swapchainObject.Shutdown(m_device);
     }
 
-    Bool VulkanRenderer::RecreateSwapchain() {
+    VkResult VulkanRenderer::RecreateSwapchain() {
         // No surface target is active (its surface was released): nothing to build on.
-        if (m_surface == VK_NULL_HANDLE) return false;
+        if (m_surface == VK_NULL_HANDLE) return VK_NOT_READY;
+        const MG_Util::OhosWindowTarget* admitted = nullptr;
 #if defined(VK_USE_PLATFORM_OHOS)
         const auto native = m_presentsToAppWindow ? reinterpret_cast<void*>(m_window) : nullptr;
         const auto target = MG_Util::ReadOhosWindow(native);
-        MG_Util::OhosWindowChange change(native, target.generation);
-        if (m_swapchainObject.GetWindowGeneration() && !target.Ready()) return false;
+        MG_Util::OhosWindowChange change(native, target);
+        if ((m_swapchainObject.GetWindowGeneration() && !target.Ready()) || !change.Current()) return VK_NOT_READY;
+        admitted = &target;
 #endif
         // Handle cases like minimize on Windows, where swapchain could return a 0x0 extent
         const auto swapchainCapabilities =
             SwapchainObject::GetSwapchainCapabilities(m_physicalDevice.handle, m_surface);
         if (swapchainCapabilities.capabilities.currentExtent.width == 0 ||
             swapchainCapabilities.capabilities.currentExtent.height == 0) {
-            return false;
+            return VK_NOT_READY;
         }
 
 #if defined(VK_USE_PLATFORM_OHOS)
         if (target.generation) {
             SwapchainGeometry expected{};
             if (!ChooseManagedGeometry(swapchainCapabilities.capabilities, {target.width, target.height}, expected))
-                return false;
+                return VK_NOT_READY;
         }
+        if (!change.Current()) return VK_NOT_READY;
 #endif
-        vkDeviceWaitIdle(m_device);
+        const VkResult idle = vkDeviceWaitIdle(m_device);
+        if (idle != VK_SUCCESS) {
+            NoteDeviceLoss(idle, "RecreateSwapchain vkDeviceWaitIdle");
+            return idle;
+        }
         OnSubmitsCompletedUpTo(m_submitCounter);
+#if defined(VK_USE_PLATFORM_OHOS)
+        if (!change.Current()) return VK_NOT_READY;
+#endif
         // The old swapchain will be destroyed below, including recordings that
         // are being abandoned instead of submitted. Release all their views now.
         DestroyWireDrawPass();
@@ -417,7 +437,7 @@ namespace MobileGL::MG_Backend::DirectVulkan {
 
         // The new swapchain publishes its extent (SwapchainObject::Create), which is how a client
         // sizing its viewport from eglQuerySurface learns that the window moved.
-        CreateSwapchain(replacingWindow ? &previous : nullptr);
+        CreateSwapchain(replacingWindow ? &previous : nullptr, admitted);
         const VkExtent2D extent = m_swapchainObject.GetSurfaceExtent();
         const VkExtent2D previousExtent = previous.surfaceExtent;
         if (extent.width != previousExtent.width || extent.height != previousExtent.height) {
@@ -457,7 +477,12 @@ namespace MobileGL::MG_Backend::DirectVulkan {
             }
             m_bufferManager.BeginFrame(m_frameContext.GetCurrentFrameIndex());
         }
-        return true;
+#if defined(VK_USE_PLATFORM_OHOS)
+        // A replacement during creation leaves a valid but unacquired chain.
+        // Present will rebuild it for the current owner before the next acquire.
+        if (!change.Current()) return VK_NOT_READY;
+#endif
+        return VK_SUCCESS;
     }
 
     const PhysicalDevice& VulkanRenderer::GetPhysicalDevice() const {

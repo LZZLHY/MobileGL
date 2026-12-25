@@ -41,6 +41,10 @@
 
 #include "../VkIncludes.h"
 
+namespace MobileGL::MG_Util {
+    struct OhosWindowTarget;
+} // namespace MobileGL::MG_Util
+
 namespace MobileGL::MG_State::GLState {
     class FramebufferObject;
     class ProgramObject;
@@ -454,9 +458,8 @@ namespace MobileGL::MG_Backend::DirectVulkan {
         // (size or orientation). This - not a VK_SUBOPTIMAL_KHR result - is what decides a
         // rebuild, so a surface the driver merely considers suboptimal cannot thrash.
         Bool SwapchainIsOutOfDate();
-        // Returns false when the surface is zero-area (minimized/hidden window):
-        // no new swapchain is installed and presentation must stay suspended.
-        Bool RecreateSwapchain();
+        // VK_NOT_READY defers a hidden or superseded target. A driver failure stays an error.
+        VkResult RecreateSwapchain();
 
         // SURFACE TARGETS. One renderer - one device and every GL object's resources - serves
         // every EGL surface of its context's client; only the presentation side (VkSurfaceKHR,
@@ -1709,7 +1712,10 @@ namespace MobileGL::MG_Backend::DirectVulkan {
         void CreateLogicalDeviceAndQueues();
         void CreateAllocator();
         void DestroyAllocator();
-        void CreateSwapchain(const SwapchainGeometry* previous = nullptr);
+        void CreateSwapchain(const SwapchainGeometry* previous = nullptr,
+                             const MG_Util::OhosWindowTarget* admitted = nullptr);
+        void DropUnacquiredFrame();
+        void CheckSwapchainResize();
         void CreateCommandPool();
 
         // Whether THIS draw's primitive stream restarts, and therefore what
