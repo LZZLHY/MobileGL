@@ -593,6 +593,18 @@ namespace MobileGL::MG_Impl::GLImpl {
             if (!fbo) return;
             MG_Pipe::MGPipeFramebufferEmitterInstance().EmitFramebufferByName(*fbo);
         }
+
+        // Publish the named target before the matching fill. Unsupported clears must leave the pipe untouched.
+        template <class Clear>
+        Bool PrepareNamedClear(Clear clear, const SharedPtr<MG_State::GLState::FramebufferObject>& framebuffer,
+                               [[maybe_unused]] const char* name) {
+            if (!clear) {
+                MGLOG_E_ONCE("%s skipped: backend does not implement explicit framebuffer clear.", name);
+                return false;
+            }
+            PipePublishFramebufferByName(framebuffer);
+            return true;
+        }
     } // namespace
 
     void BlitFramebuffer_Backend(GLint srcX0, GLint srcY0, GLint srcX1, GLint srcY1, GLint dstX0, GLint dstY0,
@@ -620,50 +632,34 @@ namespace MobileGL::MG_Impl::GLImpl {
 
     void ClearNamedFramebufferfv_Backend(const SharedPtr<MG_State::GLState::FramebufferObject>& framebuffer,
                                          GLenum buffer, GLint drawbuffer, const GLfloat* value) {
-        auto clearNamedFramebufferfv = MG_Backend::gBackendFunctionsTable.GL.ClearNamedFramebufferfv;
-        if (!clearNamedFramebufferfv) {
-            MGLOG_E_ONCE("glClearNamedFramebufferfv skipped: backend does not implement explicit framebuffer clear.");
-            return;
-        }
-        PipePublishFramebufferByName(framebuffer);
+        const auto clear = MG_Backend::gBackendFunctionsTable.GL.ClearNamedFramebufferfv;
+        if (!PrepareNamedClear(clear, framebuffer, "glClearNamedFramebufferfv")) return;
         MGP_FILL(ClearNamedFramebufferfv);
-        clearNamedFramebufferfv(framebuffer, buffer, drawbuffer, value);
+        clear(framebuffer, buffer, drawbuffer, value);
     }
 
     void ClearNamedFramebufferfi_Backend(const SharedPtr<MG_State::GLState::FramebufferObject>& framebuffer,
                                          GLenum buffer, GLint drawbuffer, GLfloat depth, GLint stencil) {
-        auto clearNamedFramebufferfi = MG_Backend::gBackendFunctionsTable.GL.ClearNamedFramebufferfi;
-        if (!clearNamedFramebufferfi) {
-            MGLOG_E_ONCE("glClearNamedFramebufferfi skipped: backend does not implement explicit framebuffer clear.");
-            return;
-        }
-        PipePublishFramebufferByName(framebuffer);
+        const auto clear = MG_Backend::gBackendFunctionsTable.GL.ClearNamedFramebufferfi;
+        if (!PrepareNamedClear(clear, framebuffer, "glClearNamedFramebufferfi")) return;
         MGP_FILL(ClearNamedFramebufferfi);
-        clearNamedFramebufferfi(framebuffer, buffer, drawbuffer, depth, stencil);
+        clear(framebuffer, buffer, drawbuffer, depth, stencil);
     }
 
     void ClearNamedFramebufferiv_Backend(const SharedPtr<MG_State::GLState::FramebufferObject>& framebuffer,
                                          GLenum buffer, GLint drawbuffer, const GLint* value) {
-        auto clearNamedFramebufferiv = MG_Backend::gBackendFunctionsTable.GL.ClearNamedFramebufferiv;
-        if (!clearNamedFramebufferiv) {
-            MGLOG_E_ONCE("glClearNamedFramebufferiv skipped: backend does not implement explicit framebuffer clear.");
-            return;
-        }
-        PipePublishFramebufferByName(framebuffer);
+        const auto clear = MG_Backend::gBackendFunctionsTable.GL.ClearNamedFramebufferiv;
+        if (!PrepareNamedClear(clear, framebuffer, "glClearNamedFramebufferiv")) return;
         MGP_FILL(ClearNamedFramebufferiv);
-        clearNamedFramebufferiv(framebuffer, buffer, drawbuffer, value);
+        clear(framebuffer, buffer, drawbuffer, value);
     }
 
     void ClearNamedFramebufferuiv_Backend(const SharedPtr<MG_State::GLState::FramebufferObject>& framebuffer,
                                           GLenum buffer, GLint drawbuffer, const GLuint* value) {
-        auto clearNamedFramebufferuiv = MG_Backend::gBackendFunctionsTable.GL.ClearNamedFramebufferuiv;
-        if (!clearNamedFramebufferuiv) {
-            MGLOG_E_ONCE("glClearNamedFramebufferuiv skipped: backend does not implement explicit framebuffer clear.");
-            return;
-        }
-        PipePublishFramebufferByName(framebuffer);
+        const auto clear = MG_Backend::gBackendFunctionsTable.GL.ClearNamedFramebufferuiv;
+        if (!PrepareNamedClear(clear, framebuffer, "glClearNamedFramebufferuiv")) return;
         MGP_FILL(ClearNamedFramebufferuiv);
-        clearNamedFramebufferuiv(framebuffer, buffer, drawbuffer, value);
+        clear(framebuffer, buffer, drawbuffer, value);
     }
 
     void SampleMaski_State(GLuint maskNumber, GLbitfield mask) {

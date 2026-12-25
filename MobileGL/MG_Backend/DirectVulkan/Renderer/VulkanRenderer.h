@@ -1710,6 +1710,7 @@ namespace MobileGL::MG_Backend::DirectVulkan {
         Bool CreateSurface();
         void PickPhysicalDevice();
         void CreateLogicalDeviceAndQueues();
+        void AcquireQueuesAndTimerSupport();
         void CreateAllocator();
         void DestroyAllocator();
         void CreateSwapchain(const SwapchainGeometry* previous = nullptr,

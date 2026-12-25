@@ -1660,7 +1660,20 @@ namespace MobileGL::MG_Backend::DirectVulkan {
         MGLOG_I("index type uint8 enabled: %s", m_indexTypeUint8ExtensionEnabled ? "true" : "false");
         MGLOG_I("Logical device created.");
 
-        // Queues
+        AcquireQueuesAndTimerSupport();
+
+        // Last, because it records on m_graphicsQueue: decide the PRIMITIVES_GENERATED
+        // reroute for XFB-inactive draws. Nothing else has touched the queue yet.
+        ArmPrimGenReroute();
+        // Same terms: it records on m_graphicsQueue, which nothing but the probe above has used.
+        ArmWireDepthResolveOrder();
+        // Same terms again.
+        ArmWireE5RawReads();
+        ArmWireCopySliceSplit();
+        ArmWireDiscardStateReemit();
+    }
+
+    void VulkanRenderer::AcquireQueuesAndTimerSupport() {
         vkGetDeviceQueue(m_device, m_physicalDevice.queueFamilies.graphicsFamily, 0, &m_graphicsQueue);
         vkGetDeviceQueue(m_device, m_physicalDevice.queueFamilies.presentFamily, 0, &m_presentQueue);
         MGLOG_I("Queues got successfully.");
@@ -1679,16 +1692,6 @@ namespace MobileGL::MG_Backend::DirectVulkan {
         m_timerQuerySupported = m_timestampValidBits > 0 && m_timestampPeriodNs > 0.0f;
         MGLOG_I("Timer queries %s (timestampValidBits=%u, timestampPeriod=%f ns/tick)",
                 m_timerQuerySupported ? "supported" : "not supported", m_timestampValidBits, m_timestampPeriodNs);
-
-        // Last, because it records on m_graphicsQueue: decide the PRIMITIVES_GENERATED
-        // reroute for XFB-inactive draws. Nothing else has touched the queue yet.
-        ArmPrimGenReroute();
-        // Same terms: it records on m_graphicsQueue, which nothing but the probe above has used.
-        ArmWireDepthResolveOrder();
-        // Same terms again.
-        ArmWireE5RawReads();
-        ArmWireCopySliceSplit();
-        ArmWireDiscardStateReemit();
     }
 
     // P7 gate 5 (g5-msprobe): THE ARM ORDER OF THE MULTISAMPLE DEPTH/STENCIL RESOLVE IS A MEASURED
